@@ -1,0 +1,2 @@
+# Linux tools (make, bash, nasm) break on Windows-style line endings, so force LF everywhere.
+* text=auto eol=lf

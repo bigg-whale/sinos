@@ -1,0 +1,7 @@
+# Build outputs: generated from source, so never saved in git
+build/
+*.o
+*.bin
+*.elf
+*.iso
+iso/boot/*.bin
