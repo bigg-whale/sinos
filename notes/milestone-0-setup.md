@@ -24,4 +24,7 @@ Real-world picture: a normal compiler is a chef who assumes the restaurant alrea
 
 ## My own words
 
-(Sin: write 2–3 sentences here about what a cross-compiler is and what QEMU is.)
+- A compiler turns the code I write into the numbers the CPU understands.
+- Ubuntu's normal compiler makes code that asks Linux for help. Inside SinOS there is no Linux to help, so that code would break. The cross-compiler makes code that asks nobody.
+- QEMU is like a second PC. It said "No bootable device" because it had no disk.
+- Where the disk comes from: we make it ourselves. In Milestone 1 `make` packs GRUB + our kernel into one file, `sinos.iso`, and QEMU uses that file as its disk.
