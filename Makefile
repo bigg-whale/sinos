@@ -1,7 +1,9 @@
 # SinOS build recipe. Run from inside WSL2 Ubuntu.
 #
 #   make          build sinos.iso (a bootable CD image: GRUB + our kernel)
-#   make run      build, then boot it in QEMU
+#   make run      build, then boot it in QEMU (serial log shows in this terminal)
+#   make log      boot with no window for 3 seconds, print only the serial log
+#   make PANIC_TEST=1 run   same, but the kernel deliberately panics at the end
 #   make check    print every tool's version
 #   make clean    delete everything that was built
 
@@ -13,19 +15,36 @@ QEMU := qemu-system-i386
 
 # -ffreestanding: no OS or C library exists underneath us
 # -O2: optimise; -Wall -Wextra: warn about anything suspicious
-CFLAGS  := -std=gnu11 -ffreestanding -O2 -Wall -Wextra -Iinclude
+# -MMD -MP: note which .h files each .c uses, so editing a header rebuilds it
+CFLAGS  := -std=gnu11 -ffreestanding -O2 -Wall -Wextra -Iinclude -MMD -MP
 # -nostdlib: don't link any C library; -lgcc: small helper routines gcc needs
 LDFLAGS := -T linker.ld -ffreestanding -O2 -nostdlib
 
 BUILD  := build
-KERNEL := $(BUILD)/sinos.bin
 ISO    := sinos.iso
 
-OBJS := $(BUILD)/boot/boot.o $(BUILD)/kernel/kernel.o
+# The panic test builds into its own folder and .iso, so it never mixes
+# with the normal build.
+ifdef PANIC_TEST
+CFLAGS += -DPANIC_TEST
+BUILD  := build-panic
+ISO    := sinos-panic.iso
+endif
+
+KERNEL := $(BUILD)/sinos.bin
+
+SRCS := boot/boot.asm \
+        kernel/kernel.c kernel/panic.c \
+        drivers/vga.c drivers/serial.c \
+        lib/string.c lib/printf.c
+OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(SRCS)))
+
+# -serial stdio: whatever SinOS sends to its serial port appears here
+QEMU_FLAGS := -cdrom $(ISO) -serial stdio
 
 TOOLS := $(CC) $(AS) $(QEMU) grub-mkrescue grub-file xorriso gdb git
 
-.PHONY: all run check clean
+.PHONY: all run log check clean
 
 all: $(ISO)
 
@@ -51,7 +70,14 @@ $(ISO): $(KERNEL) iso/boot/grub/grub.cfg
 	@echo "Built $@"
 
 run: $(ISO)
-	$(QEMU) -cdrom $(ISO)
+	$(QEMU) $(QEMU_FLAGS)
+
+# No window: boot for a few seconds (GRUB waits 3 s first), then stop.
+# Useful for checking the serial log without watching the screen.
+log: $(ISO)
+	-timeout 6 $(QEMU) $(QEMU_FLAGS) -display none
+
+-include $(OBJS:.o=.d)
 
 check:
 	@for t in $(TOOLS); do \
@@ -61,4 +87,4 @@ check:
 	@echo "Toolchain OK."
 
 clean:
-	rm -rf $(BUILD) $(ISO) iso/boot/sinos.bin
+	rm -rf build build-panic sinos.iso sinos-panic.iso iso/boot/sinos.bin
