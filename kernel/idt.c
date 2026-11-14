@@ -138,6 +138,19 @@ static void irq_dispatch(struct registers *r)
 {
     uint8_t irq = r->int_no - PIC_MASTER_OFFSET;   /* 32-47 -> IRQ 0-15 */
 
+    /*
+     * Tell the PIC "done, next call please" BEFORE running the handler.
+     * Always, even with no handler: otherwise the PIC waits forever and
+     * never sends this IRQ (or any lower-priority one) again.
+     *
+     * Why before: the timer handler may switch to another task, and then
+     * the code after the handler does not run until this task gets the
+     * CPU back. An EOI sent late would freeze the timer meanwhile. It is
+     * safe to send it early, because interrupts stay switched off until
+     * the handler is finished (the IDT entries are "interrupt gates").
+     */
+    pic_send_eoi(irq);
+
     if (irq_handlers[irq]) {
         irq_handlers[irq](r);
     } else if (!irq_reported[irq]) {
@@ -146,10 +159,6 @@ static void irq_dispatch(struct registers *r)
                 r->int_no, irq);
         irq_reported[irq] = 1;
     }
-
-    /* Always, even with no handler: otherwise the PIC waits forever for
-     * us and never sends this IRQ (or any lower-priority one) again. */
-    pic_send_eoi(irq);
 }
 
 /*

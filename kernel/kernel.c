@@ -1,13 +1,13 @@
 /*
  * kernel.c: the C side of SinOS. kernel_main() starts everything in order.
  *
- * Milestone 4 (in progress): memory management and paging.
- *   Step 1: the physical memory manager (which frames of RAM are free).
- *   Step 2: paging, plus a page fault handler.
- *   Step 3: the kernel heap: kmalloc() and kfree().
+ * Milestone 5: multitasking. Three demo tasks (A, B and a counter) run
+ * "at the same time", switched by the timer. See proc/task.c and
+ * proc/switch.asm.
  *
  * (Milestone 3 gave us the GDT, the IDT, the PIC, the timer and the
- * keyboard. They are still started below, in the same order.)
+ * keyboard. Milestone 4 gave us the PMM, paging and the heap. They are
+ * still started below, in the same order, with their self-tests.)
  */
 
 #include <stdint.h>
@@ -23,6 +23,44 @@
 #include "heap.h"
 #include "timer.h"
 #include "keyboard.h"
+#include "task.h"
+
+/* ---- Milestone 5 demo tasks ------------------------------------------ */
+
+/*
+ * Spin for a number of timer ticks WITHOUT giving up the CPU. This is a
+ * badly behaved task on purpose: it never says "after you". If the other
+ * tasks still get to run, the timer must be taking the CPU away by force.
+ * That is preemption.
+ */
+static void busy_wait_ticks(uint32_t n)
+{
+    uint32_t start = timer_ticks();
+    while (timer_ticks() - start < n)
+        ;
+}
+
+/* Print one letter 20 times, with a busy wait of 100 ms in between. */
+static void print_letter(char letter)
+{
+    for (int i = 0; i < 20; i++) {
+        busy_wait_ticks(10);
+        kprintf("%c", letter);
+    }
+}
+
+static void task_letter_a(void) { print_letter('A'); }
+static void task_letter_b(void) { print_letter('B'); }
+
+/* A well behaved task: it sleeps between counts, so it uses no CPU at all
+ * while it waits. */
+static void task_counter(void)
+{
+    for (uint32_t n = 1; n <= 5; n++) {
+        task_sleep(500);
+        kprintf("[count %u]", n);
+    }
+}
 
 /*
  * boot.asm passes us two things that GRUB left in registers:
@@ -40,7 +78,7 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi)
     vga_set_colour(YELLOW, BLUE);
     kprintf("Hello from SinOS");
     vga_set_colour(LIGHT_GREY, BLACK);
-    kprintf(" - Milestone 4: memory and paging\n\n");
+    kprintf(" - Milestone 5: multitasking\n\n");
 
     if (magic != MULTIBOOT_BOOTLOADER_MAGIC)
         panic("Not started by a Multiboot loader (magic = %x).", magic);
@@ -184,17 +222,42 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi)
     keyboard_init();
     kprintf("Keyboard ready.\n");
 
+    /*
+     * Milestone 5: multitasking. task_init() turns the code running right
+     * now into task 0. Then we create three more tasks. They do not run
+     * yet: the first switch happens on the first timer tick after "sti".
+     */
+    task_init();
+    task_create("letter A", task_letter_a);
+    task_create("letter B", task_letter_b);
+    task_create("counter", task_counter);
+    kprintf("Multitasking ready: %u tasks.\n", task_count());
+    task_list();
+
     __asm__ volatile ("sti");
-    kprintf("Interrupts switched on.\n");
-    kprintf("Type something: ");
+    kprintf("Interrupts switched on. The tasks start now.\n");
 
     /*
-     * From now on kernel_main must never return: interrupts are on, and
-     * the code in boot.asm after us would switch them off again.
+     * From now on kernel_main is task 0, the idle task. It must never
+     * return: interrupts are on, and the code in boot.asm after us would
+     * switch them off again.
      * "hlt" puts the CPU to sleep until the next interrupt arrives. The
-     * interrupt is handled, the CPU comes back here, and goes to sleep
-     * again. This saves power compared to spinning in an empty loop.
+     * interrupt is handled (and other tasks get their turns), the CPU
+     * comes back here, and goes to sleep again. This saves power compared
+     * to spinning in an empty loop.
      */
-    for (;;)
+    int demo_done = 0;
+    for (;;) {
+        task_reap();    /* free the memory of tasks that have finished */
+
+        if (!demo_done && task_count() == 1) {
+            demo_done = 1;
+            kprintf("\nAll three tasks finished. Heap in use: %u bytes.\n",
+                    heap_used_bytes());
+            task_list();
+            kprintf("Type something: ");
+        }
+
         __asm__ volatile ("hlt");
+    }
 }

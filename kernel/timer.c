@@ -30,6 +30,7 @@
 #include "io.h"
 #include "vga.h"
 #include "kprintf.h"
+#include "task.h"
 
 /* The PIT's ports. Channel 0 is the one wired to IRQ 0. */
 #define PIT_CHANNEL0 0x40   /* data port for channel 0 */
@@ -126,6 +127,13 @@ static void timer_handler(struct registers *r)
             kprintf("Timer: %u second%s of uptime (%u ticks)\n",
                     seconds, seconds == 1 ? "" : "s", ticks);
     }
+
+    /*
+     * The heartbeat of multitasking. Must be the LAST thing here: it may
+     * switch to another task, and then the rest of this function only
+     * continues when this task gets its next turn.
+     */
+    task_tick();
 }
 
 void timer_init(uint32_t hz)
@@ -152,6 +160,11 @@ void timer_init(uint32_t hz)
 uint32_t timer_ticks(void)
 {
     return ticks;
+}
+
+uint32_t timer_hz(void)
+{
+    return ticks_per_second;
 }
 
 uint32_t timer_uptime_seconds(void)

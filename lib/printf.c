@@ -12,6 +12,7 @@
 #include "kprintf.h"
 #include "vga.h"
 #include "serial.h"
+#include "io.h"
 #include <stdint.h>
 
 /* One character, to both outputs. */
@@ -88,8 +89,14 @@ void kvprintf(const char *fmt, va_list args)
 
 void kprintf(const char *fmt, ...)
 {
+    /* Interrupts off while we print, so the timer cannot switch to another
+     * task halfway through a line and mix two messages together. */
+    uint32_t flags = irq_save();
+
     va_list args;
     va_start(args, fmt);
     kvprintf(fmt, args);
     va_end(args);
+
+    irq_restore(flags);
 }

@@ -2,7 +2,7 @@
 #
 #   make          build sinos.iso (a bootable CD image: GRUB + our kernel)
 #   make run      build, then boot it in QEMU (serial log shows in this terminal)
-#   make log      boot with no window for 6 seconds, print only the serial log
+#   make log      boot with no window for 9 seconds, print only the serial log
 #   make PANIC_TEST=1 run   same, but the kernel deliberately panics at the end
 #   make DIVZERO_TEST=1 run   same, but the kernel divides by zero on purpose
 #   make PAGEFAULT_TEST=1 run   same, but the kernel touches an unmapped address (page fault)
@@ -54,7 +54,8 @@ SRCS := boot/boot.asm \
         kernel/idt.c kernel/isr.asm kernel/pic.c kernel/timer.c \
         drivers/vga.c drivers/serial.c drivers/keyboard.c \
         lib/string.c lib/printf.c \
-        mm/pmm.c mm/paging.c mm/heap.c
+        mm/pmm.c mm/paging.c mm/heap.c \
+        proc/task.c proc/switch.asm
 OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(SRCS)))
 
 # -serial stdio: whatever SinOS sends to its serial port appears here
@@ -93,7 +94,7 @@ run: $(ISO)
 # No window: boot for a few seconds (GRUB waits 3 s first), then stop.
 # Useful for checking the serial log without watching the screen.
 log: $(ISO)
-	-timeout 6 $(QEMU) $(QEMU_FLAGS) -display none
+	-timeout 9 $(QEMU) $(QEMU_FLAGS) -display none
 
 -include $(OBJS:.o=.d)
 

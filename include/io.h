@@ -30,4 +30,25 @@ static inline uint8_t inb(uint16_t port)
     return value;
 }
 
+/*
+ * "Do not disturb" for a few lines of code.
+ *
+ * irq_save() switches interrupts off and returns the CPU's flags as they
+ * were before. irq_restore(flags) puts them back. If interrupts were
+ * already off, they stay off afterwards, so these can be nested safely.
+ * Used around code that must not be cut in half by the timer (which may
+ * switch to another task).
+ */
+static inline uint32_t irq_save(void)
+{
+    uint32_t flags;
+    __asm__ volatile ("pushf; pop %0; cli" : "=r"(flags));
+    return flags;
+}
+
+static inline void irq_restore(uint32_t flags)
+{
+    __asm__ volatile ("push %0; popf" : : "r"(flags) : "cc");
+}
+
 #endif

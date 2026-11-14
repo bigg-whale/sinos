@@ -17,6 +17,9 @@ void timer_init(uint32_t hz);
 /* How many ticks have happened since timer_init(). */
 uint32_t timer_ticks(void);
 
+/* How many ticks make one second (the hz given to timer_init()). */
+uint32_t timer_hz(void);
+
 /* How many whole seconds have passed since timer_init(). */
 uint32_t timer_uptime_seconds(void);
 
