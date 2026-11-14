@@ -83,6 +83,15 @@ static void schedule(void)
     if (next->stack)
         tss_set_kernel_stack((uint32_t)next->stack + TASK_STACK_SIZE);
 
+    /*
+     * Milestone 8: switch to the next task's address space. A program
+     * loaded from a file has its own page directory; everyone else uses
+     * the kernel's. This is safe in the middle of kernel code because the
+     * kernel part (our code, this stack, the heap) is the same in every
+     * directory.
+     */
+    paging_switch_dir(next->page_dir ? next->page_dir : paging_kernel_dir());
+
     /* We "fall asleep" inside this call. It returns much later, when some
      * other task switches back to prev. */
     switch_context(&prev->esp, next->esp);
@@ -101,8 +110,7 @@ static void task_trampoline(void)
     if (current->user_entry) {
         /* A ring-3 task: drop down into user mode. Interrupts come back
          * on by themselves there (the eflags we hand to iret say so). */
-        enter_user_mode((uint32_t)current->user_entry,
-                        current->user_stack + 4096);
+        enter_user_mode((uint32_t)current->user_entry, current->user_esp);
     }
 
     __asm__ volatile ("sti");
@@ -125,6 +133,9 @@ void task_init(void)
     t->entry     = 0;
     t->user_entry = 0;
     t->user_stack = 0;
+    t->user_esp  = 0;
+    t->page_dir  = 0;
+    t->name_buf[0] = 0;
     t->wake_tick = 0;
     t->switches  = 1;
     t->next      = t;       /* a circle of one */
@@ -136,7 +147,8 @@ void task_init(void)
 /* Shared by task_create and task_create_user. For a kernel task
  * user_entry is 0. */
 static struct task *task_new(const char *name, void (*entry)(void),
-                             void (*user_entry)(void))
+                             void (*user_entry)(void),
+                             uint32_t page_dir, uint32_t user_esp)
 {
     uint32_t flags = irq_save();        /* the heap and the list are shared */
 
@@ -168,10 +180,24 @@ static struct task *task_new(const char *name, void (*entry)(void),
     t->entry     = entry;
     t->user_entry = user_entry;
     t->user_stack = 0;
+    t->user_esp  = user_esp;
+    t->page_dir  = page_dir;
+    t->name_buf[0] = 0;
     t->wake_tick = 0;
     t->switches  = 0;
 
-    if (user_entry) {
+    if (page_dir) {
+        /* A program from a file: keep our own copy of its name, because
+         * the caller's text (the shell's line) will be overwritten. Its
+         * stack is already set up in its own address space. */
+        uint32_t i = 0;
+        while (name[i] && i < sizeof(t->name_buf) - 1) {
+            t->name_buf[i] = name[i];
+            i++;
+        }
+        t->name_buf[i] = 0;
+        t->name = t->name_buf;
+    } else if (user_entry) {
         /*
          * The program's own stack: one fresh frame of RAM, mapped where
          * ring 3 may read and write it. Wiped first, so the program
@@ -185,6 +211,7 @@ static struct task *task_new(const char *name, void (*entry)(void),
         uint32_t *page = (uint32_t *)t->user_stack;
         for (int i = 0; i < 1024; i++)
             page[i] = 0;
+        t->user_esp = t->user_stack + 4096;     /* stacks grow down */
     }
 
     /* Slot it into the circle, right after the current task. */
@@ -198,12 +225,34 @@ static struct task *task_new(const char *name, void (*entry)(void),
 
 struct task *task_create(const char *name, void (*entry)(void))
 {
-    return task_new(name, entry, 0);
+    return task_new(name, entry, 0, 0, 0);
 }
 
 struct task *task_create_user(const char *name, void (*entry)(void))
 {
-    return task_new(name, 0, entry);
+    return task_new(name, 0, entry, 0, 0);
+}
+
+struct task *task_create_process(const char *name, uint32_t entry,
+                                 uint32_t user_esp, uint32_t page_dir)
+{
+    if (!page_dir || !entry)
+        return 0;
+    return task_new(name, 0, (void (*)(void))entry, page_dir, user_esp);
+}
+
+int task_alive(uint32_t id)
+{
+    uint32_t flags = irq_save();
+    int found = 0;
+    struct task *t = current;
+    do {
+        if (t->id == id && t->state != TASK_DEAD)
+            found = 1;
+        t = t->next;
+    } while (t != current && !found);
+    irq_restore(flags);
+    return found;
 }
 
 void task_yield(void)
@@ -282,6 +331,13 @@ void task_reap(void)
                 paging_unmap(t->user_stack);
                 pmm_free_frame(frame);
             }
+            if (t->page_dir) {
+                /* A program from a file: give back its whole address
+                 * space (code, data, stack, page tables, directory).
+                 * We run as task 0 here, on the kernel's directory, so
+                 * that directory is not the one in CR3. */
+                paging_free_dir(t->page_dir);
+            }
             kfree(t->stack);
             kfree(t);
             t = prev->next;
@@ -315,7 +371,8 @@ void task_list(void)
     struct task *t = current;
     do {
         kprintf("  id %u  %s  %s  turns=%u  %s\n",
-                t->id, t->user_entry ? "ring 3" : "ring 0",
+                t->id,
+                t->page_dir ? "ring 3, own memory" : t->user_entry ? "ring 3" : "ring 0",
                 state_names[t->state], t->switches, t->name);
         t = t->next;
     } while (t != current);

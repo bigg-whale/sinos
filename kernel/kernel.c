@@ -28,6 +28,7 @@
 #include "keyboard.h"
 #include "task.h"
 #include "vfs.h"
+#include "shell.h"
 #include "string.h"
 
 /* ---- Milestone 7: the RAM disk and the file system --------------------- */
@@ -165,7 +166,7 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi)
     vga_set_colour(YELLOW, BLUE);
     kprintf("Hello from SinOS");
     vga_set_colour(LIGHT_GREY, BLACK);
-    kprintf(" - Milestone 7: file system\n\n");
+    kprintf(" - Milestone 8: shell and program loader\n\n");
 
     if (magic != MULTIBOOT_BOOTLOADER_MAGIC)
         panic("Not started by a Multiboot loader (magic = %x).", magic);
@@ -470,7 +471,11 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi)
                         fingerprint(initrd_virt, initrd_size), initrd_sum_at_boot,
                         fingerprint(initrd_virt, initrd_size) == initrd_sum_at_boot
                             ? "OK, unchanged" : "CHANGED!");
-            kprintf("Type something: ");
+
+            /* Milestone 8: the boot demos are over. Start the shell. It
+             * is an ordinary kernel task; task 0 stays the idle task. */
+            kprintf("\n");
+            task_create("shell", shell_main);
         }
 
         __asm__ volatile ("hlt");

@@ -40,6 +40,13 @@ struct task {
     uint32_t         user_stack; /* ring-3 tasks only: virtual address of
                                     the page that is the program's own
                                     stack. 0 for kernel tasks. */
+    uint32_t         user_esp;   /* ring-3 tasks only: the stack pointer the
+                                    program starts with. */
+    uint32_t         page_dir;   /* Milestone 8: the physical address of
+                                    this task's OWN page directory, or 0
+                                    for "use the kernel's directory". */
+    char             name_buf[24]; /* a copy of the name, for programs
+                                    loaded from files (name points here) */
     struct task     *next;       /* next task in the circle */
 };
 
@@ -58,6 +65,19 @@ struct task *task_create(const char *name, void (*entry)(void));
  * and system calls). The program must end with the exit system call.
  */
 struct task *task_create_user(const char *name, void (*entry)(void));
+
+/*
+ * Milestone 8: make a ring-3 task for a program loaded from a file. It
+ * runs in its own address space "page_dir" (from paging_new_dir), starts
+ * at "entry" with its stack pointer at "user_esp". The name is copied.
+ * When the task is cleaned up, the whole address space is freed too.
+ * Returns 0 if out of memory.
+ */
+struct task *task_create_process(const char *name, uint32_t entry,
+                                 uint32_t user_esp, uint32_t page_dir);
+
+/* Is there a task with this id that has not finished? 1 = yes. */
+int task_alive(uint32_t id);
 
 /* Give up the rest of this turn (cooperative: "after you"). */
 void task_yield(void);

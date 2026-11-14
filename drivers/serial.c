@@ -24,6 +24,7 @@
 #define LINE_STATUS 5 /* bit 5 = "ready to accept another byte" */
 
 #define LINE_STATUS_SEND_EMPTY 0x20
+#define LINE_STATUS_DATA_READY 0x01 /* bit 0 = "a byte has arrived" */
 
 void serial_init(void)
 {
@@ -51,4 +52,16 @@ void serial_write(const char *s)
 {
     while (*s)
         serial_putc(*s++);
+}
+
+/*
+ * Look in the UART's "in tray". If bit 0 of the line status says a byte
+ * has arrived, take it. If not, say -1 and do not wait. This is how a test
+ * script can type into the shell: pipe text into QEMU's -serial stdio.
+ */
+int serial_getchar(void)
+{
+    if ((inb(COM1 + LINE_STATUS) & LINE_STATUS_DATA_READY) == 0)
+        return -1;
+    return inb(COM1 + DATA);
 }

@@ -6,6 +6,8 @@
 #   make PANIC_TEST=1 run   same, but the kernel deliberately panics at the end
 #   make DIVZERO_TEST=1 run   same, but the kernel divides by zero on purpose
 #   make PAGEFAULT_TEST=1 run   same, but the kernel touches an unmapped address (page fault)
+#   make shelltest   boot, type commands into the shell over the serial
+#                    port, and print the log (an automatic test)
 #   make check    print every tool's version
 #   make clean    delete everything that was built (including the packed RAM disk)
 
@@ -60,14 +62,23 @@ KERNEL := $(BUILD)/sinos.bin
 INITRD       := $(BUILD)/initrd.tar
 INITRD_FILES := $(shell find initrd -type f 2>/dev/null)
 
+# Milestone 8: separate user programs. Each file programs/NAME.c becomes
+# its own ELF file, linked at 1 GiB with programs/program.ld (NOT into
+# the kernel), and is packed into the RAM disk as /bin/NAME.
+PROGRAMS     := hello crash
+PROG_ELFS    := $(patsubst %,$(BUILD)/programs/%.elf,$(PROGRAMS))
+PROG_LDFLAGS := -T programs/program.ld -ffreestanding -O2 -nostdlib
+INITRD_STAGE := $(BUILD)/initrd-root
+
 SRCS := boot/boot.asm \
-        kernel/kernel.c kernel/panic.c kernel/gdt.c \
+        kernel/kernel.c kernel/panic.c kernel/gdt.c kernel/shell.c \
         kernel/idt.c kernel/isr.asm kernel/pic.c kernel/timer.c \
         drivers/vga.c drivers/serial.c drivers/keyboard.c \
         lib/string.c lib/printf.c \
         fs/vfs.c fs/ramfs.c \
         mm/pmm.c mm/paging.c mm/heap.c \
         proc/task.c proc/switch.asm proc/usermode.asm proc/syscall.c \
+        proc/elf.c \
         user/programs.c
 OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(SRCS)))
 
@@ -76,7 +87,7 @@ QEMU_FLAGS := -cdrom $(ISO) -serial stdio
 
 TOOLS := $(CC) $(AS) $(QEMU) grub-mkrescue grub-file xorriso gdb git
 
-.PHONY: all run log check clean
+.PHONY: all run log shelltest check clean
 
 all: $(ISO)
 
@@ -102,11 +113,23 @@ $(ISO): $(KERNEL) $(INITRD) iso/boot/grub/grub.cfg
 	grub-mkrescue -o $@ iso 2>/dev/null
 	@echo "Built $@"
 
-# Pack initrd/ into a ustar tar archive.
-$(INITRD): $(INITRD_FILES)
-	@mkdir -p $(dir $@)
+# Programs see only user/user.h (system calls), never the kernel's
+# functions. -fno-pic: plain fixed addresses, which our loader expects.
+$(BUILD)/programs/%.o: CFLAGS += -Iuser -fno-pic
+
+# Link one program: start.o (calls main, then exit) + the program.
+$(BUILD)/programs/%.elf: $(BUILD)/programs/%.o $(BUILD)/programs/start.o programs/program.ld
+	$(CC) $(PROG_LDFLAGS) -o $@ $(BUILD)/programs/start.o $< -lgcc
+
+# Pack the RAM disk: everything under initrd/, plus the programs in /bin.
+# The files are copied to a staging folder first, then tar packs it.
+$(INITRD): $(INITRD_FILES) $(PROG_ELFS)
+	rm -rf $(INITRD_STAGE)
+	mkdir -p $(INITRD_STAGE)/bin
+	cp -r initrd/. $(INITRD_STAGE)/
+	for p in $(PROGRAMS); do cp $(BUILD)/programs/$$p.elf $(INITRD_STAGE)/bin/$$p; done
 	tar --format=ustar --numeric-owner --owner=0 --group=0 --mtime='2026-01-01' \
-	    -C initrd -cf $@ readme.txt hello.txt docs
+	    -C $(INITRD_STAGE) -cf $@ $$(cd $(INITRD_STAGE) && ls)
 
 run: $(ISO)
 	$(QEMU) $(QEMU_FLAGS)
@@ -116,7 +139,12 @@ run: $(ISO)
 log: $(ISO)
 	-timeout 9 $(QEMU) $(QEMU_FLAGS) -display none
 
--include $(OBJS:.o=.d)
+# Boot with no window, type commands into the shell through the serial
+# port, and print the whole serial log. See scripts/shell-test.sh.
+shelltest: $(ISO)
+	bash scripts/shell-test.sh $(ISO)
+
+-include $(OBJS:.o=.d) $(wildcard $(BUILD)/programs/*.d)
 
 check:
 	@for t in $(TOOLS); do \

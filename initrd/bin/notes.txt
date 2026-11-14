@@ -1,0 +1,2 @@
+This file is in /bin but it is plain text, not a program.
+The loader must refuse it.

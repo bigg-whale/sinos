@@ -1,0 +1,16 @@
+/*
+ * shell.h: the command line (the shell).
+ *
+ * A shell is the program that waits for you to type a command, runs it,
+ * and shows the answer. Like a waiter: you say what you want, it goes and
+ * gets it, then it comes back and waits for the next order.
+ */
+
+#ifndef SINOS_SHELL_H
+#define SINOS_SHELL_H
+
+/* The shell's task function. Make a kernel task from it with
+ * task_create("shell", shell_main). It never returns. */
+void shell_main(void);
+
+#endif

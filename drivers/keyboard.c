@@ -26,6 +26,13 @@
  *   on, and the CPU runs keyboard_handler() below. Then it goes back to
  *   what it was doing, like putting down the spoon to answer the phone.
  *
+ * Where the characters go:
+ *   The handler does NOT print anything. It drops each character into a
+ *   small waiting line (a ring buffer). Whoever wants input, like the
+ *   shell, picks characters up later with keyboard_getchar(). Think of a
+ *   mailbox: the postman (the interrupt) drops letters in at any moment,
+ *   and you (the shell) empty it when you have time.
+ *
  * Scancode set: "set 1", which is what the PC keyboard controller hands us
  * by default (it translates for us). Layout: US QWERTY.
  */
@@ -35,7 +42,6 @@
 #include "idt.h"
 #include "pic.h"
 #include "io.h"
-#include "kprintf.h"
 
 /* The keyboard controller's data port: the scancode waits here. */
 #define KBD_DATA_PORT 0x60
@@ -86,6 +92,48 @@ static const char scancode_shifted[58] = {
 static volatile uint8_t shift_down;     /* 1 while either Shift key is held */
 static volatile uint8_t caps_lock_on;   /* flips on every Caps Lock press */
 static volatile uint8_t skip_next;      /* 1 after an 0xE0 prefix byte */
+
+/*
+ * The mailbox: a ring buffer of 128 characters.
+ *
+ * Picture a round clock face with 128 slots. "head" is where the next
+ * character will be put (the interrupt moves it). "tail" is where the next
+ * character will be taken from (the reader moves it). When a hand reaches
+ * the end it jumps back to slot 0, so the buffer never runs out of room as
+ * long as the reader keeps up. head == tail means empty. We always keep
+ * one slot unused, so "head one step behind tail" means full.
+ *
+ * Why this is safe: only the interrupt handler writes "head", and only
+ * keyboard_getchar() writes "tail". Each hand has one owner. On top of
+ * that, keyboard_getchar() switches interrupts off while it looks, so the
+ * handler can never run half way through a read.
+ */
+#define KBD_BUF_SIZE 128
+static volatile char     kbd_buf[KBD_BUF_SIZE];
+static volatile uint32_t kbd_head;   /* next free slot (written by the interrupt) */
+static volatile uint32_t kbd_tail;   /* next char to read (written by the reader) */
+
+/* Put one char in the mailbox. If it is full, the char is dropped. */
+static void kbd_push(char c)
+{
+    uint32_t next = (kbd_head + 1) % KBD_BUF_SIZE;
+    if (next == kbd_tail)
+        return;                      /* full: drop it, like a full mailbox */
+    kbd_buf[kbd_head] = c;
+    kbd_head = next;
+}
+
+int keyboard_getchar(void)
+{
+    int result = -1;                 /* -1 means "mailbox is empty" */
+    uint32_t flags = irq_save();     /* no interrupt while we peek */
+    if (kbd_tail != kbd_head) {
+        result = (unsigned char)kbd_buf[kbd_tail];
+        kbd_tail = (kbd_tail + 1) % KBD_BUF_SIZE;
+    }
+    irq_restore(flags);
+    return result;
+}
 
 static int is_letter(char c)
 {
@@ -160,8 +208,8 @@ static void keyboard_handler(struct registers *r)
     if (c == 0)
         return; /* a key with no character, such as Ctrl or Alt */
 
-    /* Echo it: kprintf sends it to the screen and to the serial log. */
-    kprintf("%c", c);
+    /* Hand it to the mailbox. The shell will echo it when it picks it up. */
+    kbd_push(c);
 }
 
 void keyboard_init(void)

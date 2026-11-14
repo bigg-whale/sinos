@@ -185,34 +185,107 @@ void paging_init(void)
             IDENTITY_BYTES / (1024 * 1024));
 }
 
-void paging_map(uint32_t virt, uint32_t phys, uint32_t flags)
+/*
+ * ---------------------------------------------------------------------
+ * Milestone 8: one address space per program ("process").
+ *
+ * Real-world picture: every hotel guest gets their OWN ledger page for
+ * the guest floors, but the staff floors (the kernel) are printed the
+ * same in every ledger. Guest A's "room 5" and guest B's "room 5" are
+ * different real rooms, and neither can even name the other's room.
+ *
+ * In SinOS terms:
+ *   - The KERNEL directory is page_directory above. Kernel tasks (and the
+ *     small Milestone 6 ring-3 tests) use it.
+ *   - Every program loaded from a file gets its own directory (one frame).
+ *     Entries for virtual addresses PROCESS_USER_START .. PROCESS_USER_END
+ *     (1 GiB .. 3 GiB) belong to that program alone. All the OTHER entries
+ *     are copies of the kernel directory's entries, so they point at the
+ *     very same page tables: the kernel looks the same from every program.
+ *   - Switching program = loading a different directory into CR3. The
+ *     scheduler does that (task.c).
+ *
+ * The catch: if the kernel later needs a NEW page table outside the
+ * program part (say the heap grows past 4 MiB), every program directory
+ * must get the new entry too, or the kernel would vanish from view while
+ * that program runs. So we keep a list of all program directories and
+ * copy such changes into each of them (kernel_pde_changed below).
+ * ---------------------------------------------------------------------
+ */
+
+#define USER_PDE_FIRST (PROCESS_USER_START >> 22)   /* entry 256 */
+#define USER_PDE_END   (PROCESS_USER_END >> 22)     /* entry 768 (not included) */
+
+/* Most program directories that can exist at once. */
+#define MAX_PROCESS_DIRS 32
+static uint32_t process_dirs[MAX_PROCESS_DIRS];   /* 0 = free slot */
+
+static int is_user_pde(uint32_t dir_index)
+{
+    return dir_index >= USER_PDE_FIRST && dir_index < USER_PDE_END;
+}
+
+/* Directory entry dir_index of the KERNEL directory changed. If it is a
+ * kernel-part entry, copy it into every program directory. */
+static void kernel_pde_changed(uint32_t dir_index)
+{
+    if (is_user_pde(dir_index))
+        return;
+    for (int i = 0; i < MAX_PROCESS_DIRS; i++)
+        if (process_dirs[i])
+            ((uint32_t *)process_dirs[i])[dir_index] = page_directory[dir_index];
+}
+
+static uint32_t read_cr3(void)
+{
+    uint32_t v;
+    __asm__ volatile ("mov %%cr3, %0" : "=r"(v));
+    return v & 0xFFFFF000u;
+}
+
+/*
+ * Get a new, zeroed page-table frame. All our tables and directories are
+ * written through their PHYSICAL address, so they must lie inside the
+ * identity-mapped first 16 MiB (see the KNOWN LIMITATION in map_in).
+ * Returns 0 if there is no suitable frame.
+ */
+static uint32_t new_table_frame(void)
+{
+    uint32_t f = pmm_alloc_frame();
+    if (f == 0)
+        return 0;
+    if (f >= IDENTITY_BYTES) {
+        pmm_free_frame(f);
+        return 0;
+    }
+    memset((void *)f, 0, 4096);
+    return f;
+}
+
+/*
+ * The real work of "map virt to phys" in ANY directory. Returns 0, or -1
+ * if a page table was needed and there was no memory for it.
+ *
+ * KNOWN LIMITATION: we write to page tables using their PHYSICAL address
+ * as if it were virtual. That only works because the PMM hands out the
+ * LOWEST free frames, and those sit inside the first 16 MiB that we
+ * identity-mapped. A grown-up kernel would map each new table somewhere
+ * first. new_table_frame() refuses frames above 16 MiB, so the problem
+ * shows up as "out of memory" instead of a mysterious crash.
+ */
+static int map_in(uint32_t *dir, uint32_t virt, uint32_t phys, uint32_t flags)
 {
     uint32_t dir_index   = virt >> 22;            /* top 10 bits */
     uint32_t table_index = (virt >> 12) & 0x3FF;  /* middle 10 bits */
+    int dir_changed = 0;
 
-    if (!(page_directory[dir_index] & PAGE_PRESENT)) {
-        /*
-         * This part of the address space has no page table yet. Make one:
-         * take a free frame, and fill it with zeros (all entries "not
-         * present").
-         *
-         * KNOWN LIMITATION: we write to the new table using its PHYSICAL
-         * address as if it were virtual. That only works because the
-         * PMM hands out the LOWEST free frames, and those sit inside the
-         * first 16 MiB that we identity-mapped. If memory use ever grows
-         * past that, this would fault. A grown-up kernel would map the
-         * new table somewhere first. We check and panic to make the
-         * problem obvious instead of mysterious.
-         */
-        uint32_t table_phys = pmm_alloc_frame();
+    if (!(dir[dir_index] & PAGE_PRESENT)) {
+        /* This 4 MiB part of the address space has no page table yet. */
+        uint32_t table_phys = new_table_frame();
         if (table_phys == 0)
-            panic("paging_map: out of physical memory for a page table.");
-        if (table_phys >= IDENTITY_BYTES)
-            panic("paging_map: new page table at %x is outside the "
-                  "identity-mapped area.", table_phys);
-
-        memset((void *)table_phys, 0, 4096);
-        page_directory[dir_index] = table_phys | PAGE_PRESENT | PAGE_WRITE;
+            return -1;
+        dir[dir_index] = table_phys | PAGE_PRESENT | PAGE_WRITE;
+        dir_changed = 1;
     }
 
     /* The CPU checks the "user" switch at BOTH levels: a ring-3 program
@@ -220,62 +293,78 @@ void paging_map(uint32_t virt, uint32_t phys, uint32_t flags)
      * so. So a user page needs the switch on in the directory too. The
      * other pages of that table stay kernel-only through their own
      * entries. */
-    page_directory[dir_index] |= flags & PAGE_USER;
+    if ((flags & PAGE_USER) && !(dir[dir_index] & PAGE_USER)) {
+        dir[dir_index] |= PAGE_USER;
+        dir_changed = 1;
+    }
 
     /* The directory entry holds the table's address in its top 20 bits;
      * mask off the flags to get it back. */
-    uint32_t *table = (uint32_t *)(page_directory[dir_index] & 0xFFFFF000u);
-
+    uint32_t *table = (uint32_t *)(dir[dir_index] & 0xFFFFF000u);
     table[table_index] = (phys & 0xFFFFF000u) | flags | PAGE_PRESENT;
+
+    if (dir_changed && dir == page_directory)
+        kernel_pde_changed(dir_index);
+
+    /* Tear the old answer out of the TLB notebook. A kernel-part page is
+     * shared by EVERY directory, so this is needed even when dir is not
+     * the one in CR3 right now. For any other page it is harmless. */
     flush_page(virt);
+    return 0;
+}
+
+/* Which table entry does virt use in dir? 0 if there is no table. */
+static uint32_t *entry_in(uint32_t *dir, uint32_t virt)
+{
+    uint32_t dir_entry = dir[virt >> 22];
+    if (!(dir_entry & PAGE_PRESENT))
+        return 0;
+    uint32_t *table = (uint32_t *)(dir_entry & 0xFFFFF000u);
+    return &table[(virt >> 12) & 0x3FF];
+}
+
+void paging_map(uint32_t virt, uint32_t phys, uint32_t flags)
+{
+    if (map_in(page_directory, virt, phys, flags) != 0)
+        panic("paging_map: no memory (below 16 MiB) for a page table "
+              "to map %x.", virt);
 }
 
 void paging_unmap(uint32_t virt)
 {
-    uint32_t dir_index   = virt >> 22;
-    uint32_t table_index = (virt >> 12) & 0x3FF;
-
-    if (!(page_directory[dir_index] & PAGE_PRESENT))
+    uint32_t *e = entry_in(page_directory, virt);
+    if (!e)
         return;   /* no table at all, so nothing is mapped here */
-
-    uint32_t *table = (uint32_t *)(page_directory[dir_index] & 0xFFFFF000u);
-    table[table_index] = 0;
+    *e = 0;
     flush_page(virt);
 }
 
 uint32_t paging_get_phys(uint32_t virt)
 {
-    uint32_t dir_index   = virt >> 22;
-    uint32_t table_index = (virt >> 12) & 0x3FF;
+    return paging_get_phys_in((uint32_t)page_directory, virt);
+}
 
-    if (!(page_directory[dir_index] & PAGE_PRESENT))
-        return 0;
-
-    uint32_t *table = (uint32_t *)(page_directory[dir_index] & 0xFFFFF000u);
-    uint32_t entry = table[table_index];
-    if (!(entry & PAGE_PRESENT))
+uint32_t paging_get_phys_in(uint32_t dir, uint32_t virt)
+{
+    uint32_t *e = entry_in((uint32_t *)dir, virt);
+    if (!e || !(*e & PAGE_PRESENT))
         return 0;
 
     /* Frame address from the entry, plus the offset from the virtual
      * address: exactly what the CPU does in hardware. */
-    return (entry & 0xFFFFF000u) | (virt & 0xFFFu);
+    return (*e & 0xFFFFF000u) | (virt & 0xFFFu);
 }
 
 void paging_make_user(uint32_t start, uint32_t end)
 {
     for (uint32_t virt = start & 0xFFFFF000u; virt < end; virt += 4096) {
-        uint32_t dir_index   = virt >> 22;
-        uint32_t table_index = (virt >> 12) & 0x3FF;
-
-        if (!(page_directory[dir_index] & PAGE_PRESENT))
+        uint32_t *e = entry_in(page_directory, virt);
+        if (!e || !(*e & PAGE_PRESENT))
             panic("paging_make_user: %x is not mapped.", virt);
 
-        uint32_t *table = (uint32_t *)(page_directory[dir_index] & 0xFFFFF000u);
-        if (!(table[table_index] & PAGE_PRESENT))
-            panic("paging_make_user: %x is not mapped.", virt);
-
-        page_directory[dir_index] |= PAGE_USER;
-        table[table_index]        |= PAGE_USER;
+        page_directory[virt >> 22] |= PAGE_USER;
+        kernel_pde_changed(virt >> 22);
+        *e |= PAGE_USER;
         flush_page(virt);
     }
 }
@@ -289,10 +378,13 @@ int paging_user_ok(uint32_t addr, uint32_t len)
     if (last < addr)
         return 0;       /* the range wraps round the top of memory */
 
-    /* Check every page the range touches, the same way the CPU would
+    /* Check in the address space that is active RIGHT NOW (the calling
+     * program's own directory, from CR3), the same way the CPU would
      * check it for a ring-3 program: "user" switch on at both levels. */
+    uint32_t *dir = (uint32_t *)read_cr3();
+
     for (uint32_t page = addr >> 12; page <= (last >> 12); page++) {
-        uint32_t dir_entry = page_directory[page >> 10];
+        uint32_t dir_entry = dir[page >> 10];
         if ((dir_entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER))
             return 0;
 
@@ -305,4 +397,94 @@ int paging_user_ok(uint32_t addr, uint32_t len)
             break;      /* the very last page: page++ would wrap to 0 */
     }
     return 1;
+}
+
+uint32_t paging_kernel_dir(void)
+{
+    return (uint32_t)page_directory;   /* identity-mapped: virtual = physical */
+}
+
+uint32_t paging_current_dir(void)
+{
+    return read_cr3();
+}
+
+void paging_switch_dir(uint32_t dir)
+{
+    /* Writing CR3 also empties the whole TLB notebook, which makes the
+     * next memory accesses slower, so skip it if nothing changes. */
+    if (dir != read_cr3())
+        __asm__ volatile ("mov %0, %%cr3" : : "r"(dir) : "memory");
+}
+
+uint32_t paging_new_dir(void)
+{
+    uint32_t flags;
+    __asm__ volatile ("pushf; pop %0; cli" : "=r"(flags));
+
+    uint32_t result = 0;
+    int slot = -1;
+    for (int i = 0; i < MAX_PROCESS_DIRS; i++)
+        if (process_dirs[i] == 0) {
+            slot = i;
+            break;
+        }
+
+    if (slot >= 0) {
+        uint32_t dir = new_table_frame();     /* already all zeros */
+        if (dir) {
+            /* Kernel part: same entries (same tables) as the kernel's. The
+             * program part (entries 256 .. 767) stays empty. */
+            uint32_t *d = (uint32_t *)dir;
+            for (uint32_t i = 0; i < 1024; i++)
+                if (!is_user_pde(i))
+                    d[i] = page_directory[i];
+            process_dirs[slot] = dir;
+            result = dir;
+        }
+    }
+
+    __asm__ volatile ("push %0; popf" : : "r"(flags) : "cc");
+    return result;
+}
+
+int paging_map_in(uint32_t dir, uint32_t virt, uint32_t phys, uint32_t flags)
+{
+    /* Programs may only get pages in their own part of the address
+     * space. A page anywhere else would land in a page table SHARED with
+     * the kernel and every other program. */
+    if (virt < PROCESS_USER_START || virt >= PROCESS_USER_END)
+        return -1;
+    return map_in((uint32_t *)dir, virt, phys, flags);
+}
+
+void paging_free_dir(uint32_t dir)
+{
+    if (dir == 0 || dir == (uint32_t)page_directory)
+        return;
+    if (dir == read_cr3())
+        panic("paging_free_dir: the directory %x is still in use (CR3).", dir);
+
+    uint32_t flags;
+    __asm__ volatile ("pushf; pop %0; cli" : "=r"(flags));
+
+    uint32_t *d = (uint32_t *)dir;
+    /* Only the program part belongs to this directory. The kernel part
+     * points at shared tables: never free those. */
+    for (uint32_t i = USER_PDE_FIRST; i < USER_PDE_END; i++) {
+        if (!(d[i] & PAGE_PRESENT))
+            continue;
+        uint32_t *table = (uint32_t *)(d[i] & 0xFFFFF000u);
+        for (uint32_t j = 0; j < 1024; j++)
+            if (table[j] & PAGE_PRESENT)
+                pmm_free_frame(table[j] & 0xFFFFF000u);   /* the program's page */
+        pmm_free_frame((uint32_t)table);                  /* the table itself */
+    }
+
+    for (int i = 0; i < MAX_PROCESS_DIRS; i++)
+        if (process_dirs[i] == dir)
+            process_dirs[i] = 0;
+    pmm_free_frame(dir);
+
+    __asm__ volatile ("push %0; popf" : : "r"(flags) : "cc");
 }

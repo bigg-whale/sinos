@@ -43,4 +43,32 @@ void paging_make_user(uint32_t start, uint32_t end);
  * System calls use this to check pointers that programs hand in. */
 int paging_user_ok(uint32_t addr, uint32_t len);
 
+/* ---- Milestone 8: one address space per program ---------------------
+ * A program loaded from a file gets its own page directory. Virtual
+ * addresses from PROCESS_USER_START up to (not including)
+ * PROCESS_USER_END are its private part; everything else is the kernel,
+ * shared by every directory. A "dir" below is the PHYSICAL address of a
+ * page directory (the number that goes into CR3). */
+#define PROCESS_USER_START 0x40000000u   /* 1 GiB */
+#define PROCESS_USER_END   0xC0000000u   /* 3 GiB */
+
+uint32_t paging_kernel_dir(void);        /* the kernel's own directory */
+uint32_t paging_current_dir(void);       /* the one in CR3 right now */
+void     paging_switch_dir(uint32_t dir); /* load dir into CR3 */
+
+/* A new directory: kernel part copied, program part empty. 0 if out of
+ * memory or too many programs. */
+uint32_t paging_new_dir(void);
+
+/* Map one page in dir's private part. 0 = done, -1 = virt is outside
+ * the private part, or no memory for a page table. */
+int paging_map_in(uint32_t dir, uint32_t virt, uint32_t phys, uint32_t flags);
+
+/* Like paging_get_phys, but looks in dir. */
+uint32_t paging_get_phys_in(uint32_t dir, uint32_t virt);
+
+/* Give back every frame of dir's private part, its page tables, and the
+ * directory itself. dir must not be in CR3. */
+void paging_free_dir(uint32_t dir);
+
 #endif

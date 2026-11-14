@@ -12,4 +12,8 @@ void serial_init(void);
 void serial_putc(char c);
 void serial_write(const char *s);
 
+/* Read one byte that arrived on COM1: returns it (0..255), or -1 if
+ * nothing is waiting. Never waits. */
+int serial_getchar(void);
+
 #endif
