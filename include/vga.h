@@ -10,6 +10,7 @@
 #define SINOS_VGA_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 /* The 16 VGA colours. Numbers are fixed by the hardware. */
 enum vga_colour {
@@ -24,5 +25,9 @@ void vga_clear(void);                                  /* wipe screen, cursor to
 void vga_set_colour(enum vga_colour text, enum vga_colour background);
 void vga_putc(char c);                                 /* print one character */
 void vga_write(const char *s);                         /* print a string */
+
+/* Draw a string at (row, col) without moving the cursor or scrolling. */
+void vga_write_at(size_t row, size_t col, const char *s,
+                  enum vga_colour text, enum vga_colour background);
 
 #endif

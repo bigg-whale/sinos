@@ -1,6 +1,7 @@
 # Build outputs: generated from source, so never saved in git
 build/
 build-panic/
+build-divzero/
 *.o
 *.bin
 *.elf

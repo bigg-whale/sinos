@@ -104,9 +104,16 @@ void vga_putc(char c)
         column = 0;
     } else if (c == '\t') {          /* tab: jump to the next multiple of 8 */
         column = (column + 8) & ~(size_t)7;
-    } else if (c == '\b') {          /* backspace: step back one (no erase) */
-        if (column > 0)
+    } else if (c == '\b') {          /* backspace: step back one and blank it */
+        if (column > 0) {
             column--;
+        } else if (row > 0) {        /* at the left edge: go to the end of the line above */
+            row--;
+            column = VGA_WIDTH - 1;
+        } else {
+            return;                  /* top-left corner: nowhere to go back to */
+        }
+        VGA_MEMORY[row * VGA_WIDTH + column] = cell(' ', current_colour);
     } else {                         /* a normal character: draw it, step right */
         VGA_MEMORY[row * VGA_WIDTH + column] = cell(c, current_colour);
         column++;
@@ -126,4 +133,22 @@ void vga_write(const char *s)
 {
     while (*s)
         vga_putc(*s++);
+}
+
+/*
+ * Draw text at a fixed spot on the screen, without touching the typewriter
+ * state: the cursor does not move, the colour setting stays, nothing
+ * scrolls. This is how a clock in the corner can update while normal text
+ * keeps flowing elsewhere. Text that would run past the right edge is cut
+ * off, and a spot below the screen is ignored.
+ */
+void vga_write_at(size_t at_row, size_t at_col, const char *s,
+                  enum vga_colour text, enum vga_colour background)
+{
+    uint8_t colour = (uint8_t)(text | (background << 4));
+
+    if (at_row >= VGA_HEIGHT)
+        return;
+    for (; *s && at_col < VGA_WIDTH; s++, at_col++)
+        VGA_MEMORY[at_row * VGA_WIDTH + at_col] = cell(*s, colour);
 }

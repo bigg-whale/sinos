@@ -2,8 +2,9 @@
 #
 #   make          build sinos.iso (a bootable CD image: GRUB + our kernel)
 #   make run      build, then boot it in QEMU (serial log shows in this terminal)
-#   make log      boot with no window for 3 seconds, print only the serial log
+#   make log      boot with no window for 6 seconds, print only the serial log
 #   make PANIC_TEST=1 run   same, but the kernel deliberately panics at the end
+#   make DIVZERO_TEST=1 run   same, but the kernel divides by zero on purpose
 #   make check    print every tool's version
 #   make clean    delete everything that was built
 
@@ -31,11 +32,19 @@ BUILD  := build-panic
 ISO    := sinos-panic.iso
 endif
 
+# Same idea for the divide-by-zero test.
+ifdef DIVZERO_TEST
+CFLAGS += -DDIVZERO_TEST
+BUILD  := build-divzero
+ISO    := sinos-divzero.iso
+endif
+
 KERNEL := $(BUILD)/sinos.bin
 
 SRCS := boot/boot.asm \
-        kernel/kernel.c kernel/panic.c \
-        drivers/vga.c drivers/serial.c \
+        kernel/kernel.c kernel/panic.c kernel/gdt.c \
+        kernel/idt.c kernel/isr.asm kernel/pic.c kernel/timer.c \
+        drivers/vga.c drivers/serial.c drivers/keyboard.c \
         lib/string.c lib/printf.c
 OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(SRCS)))
 
@@ -87,4 +96,5 @@ check:
 	@echo "Toolchain OK."
 
 clean:
-	rm -rf build build-panic sinos.iso sinos-panic.iso iso/boot/sinos.bin
+	rm -rf build build-panic build-divzero \
+	       sinos.iso sinos-panic.iso sinos-divzero.iso iso/boot/sinos.bin

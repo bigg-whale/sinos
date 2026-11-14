@@ -1,0 +1,172 @@
+/*
+ * keyboard.c: the keyboard driver.
+ *
+ * What a scancode is:
+ *   When you press a key, the keyboard does NOT send the letter 'a'. It
+ *   sends the number of the KEY. "Key number 30 went down." That is all it
+ *   knows. The keyboard has no idea about layouts (QWERTY, AZERTY), about
+ *   Shift, or about languages. The same physical key could be 'a', 'A' or
+ *   'q' on another layout. It is the OS that decides what the number means.
+ *   That decision is this file's job.
+ *
+ *   Think of a piano. Pressing a key sends "key 40 went down". Whether
+ *   that is a C or a D is up to the music sheet, not the piano key.
+ *
+ * Why there is a press code AND a release code:
+ *   When a key goes down, the keyboard sends its number. When the key comes
+ *   back up, it sends the same number with the top bit (0x80) switched on.
+ *   Why both? Because that is how we know a key is being HELD. Shift does
+ *   nothing on its own. We see "Shift down", remember it, and every letter
+ *   that arrives until we see "Shift up" is a capital.
+ *
+ * This is interrupt driven:
+ *   No code in SinOS ever sits in a loop asking "has a key been pressed
+ *   yet?" (that would be polling). The CPU does its own thing, or sleeps
+ *   in hlt. When a key moves, the keyboard pulls IRQ 1, the PIC passes it
+ *   on, and the CPU runs keyboard_handler() below. Then it goes back to
+ *   what it was doing, like putting down the spoon to answer the phone.
+ *
+ * Scancode set: "set 1", which is what the PC keyboard controller hands us
+ * by default (it translates for us). Layout: US QWERTY.
+ */
+
+#include <stdint.h>
+#include "keyboard.h"
+#include "idt.h"
+#include "pic.h"
+#include "io.h"
+#include "kprintf.h"
+
+/* The keyboard controller's data port: the scancode waits here. */
+#define KBD_DATA_PORT 0x60
+
+/* A few special scancodes (press versions). */
+#define SC_LSHIFT   0x2A
+#define SC_RSHIFT   0x36
+#define SC_CAPSLOCK 0x3A
+#define SC_EXTENDED 0xE0   /* "an extended key follows" (arrows, etc.) */
+#define SC_RELEASE  0x80   /* top bit set = the key was released */
+
+/*
+ * Lookup table 1: what each key makes when Shift is NOT held.
+ * The index is the scancode. Entry 30 (0x1E) is 'a' because the keyboard
+ * says "key number 30" when the A key goes down. A 0 means "this key has
+ * no character" (Ctrl, Alt, F-keys, Esc, and so on), so we ignore it.
+ * Only the first 58 keys (0x00 to 0x39) matter to us.
+ */
+static const char scancode_normal[58] = {
+    0,    0,   '1', '2', '3', '4', '5', '6',   /* 0x00 - 0x07 (0x01 is Esc) */
+    '7',  '8', '9', '0', '-', '=', '\b', '\t', /* 0x08 - 0x0F */
+    'q',  'w', 'e', 'r', 't', 'y', 'u', 'i',   /* 0x10 - 0x17 */
+    'o',  'p', '[', ']', '\n', 0,  'a', 's',   /* 0x18 - 0x1F (0x1D is Ctrl) */
+    'd',  'f', 'g', 'h', 'j', 'k', 'l', ';',   /* 0x20 - 0x27 */
+    '\'', '`', 0,  '\\', 'z', 'x', 'c', 'v',   /* 0x28 - 0x2F (0x2A is L-Shift) */
+    'b',  'n', 'm', ',', '.', '/', 0,  '*',    /* 0x30 - 0x37 (0x36 is R-Shift) */
+    0,    ' '                                  /* 0x38 - 0x39 (0x38 is Alt) */
+};
+
+/* Lookup table 2: the same keys when Shift IS held. */
+static const char scancode_shifted[58] = {
+    0,    0,   '!', '@', '#', '$', '%', '^',
+    '&',  '*', '(', ')', '_', '+', '\b', '\t',
+    'Q',  'W', 'E', 'R', 'T', 'Y', 'U', 'I',
+    'O',  'P', '{', '}', '\n', 0,  'A', 'S',
+    'D',  'F', 'G', 'H', 'J', 'K', 'L', ':',
+    '"',  '~', 0,  '|', 'Z', 'X', 'C', 'V',
+    'B',  'N', 'M', '<', '>', '?', 0,  '*',
+    0,    ' '
+};
+
+/*
+ * The driver's memory. The keyboard reports each key on its own, so WE
+ * have to remember the state in between: is Shift down right now? Is Caps
+ * Lock switched on? These change inside the interrupt handler, so they are
+ * volatile, same reason as the timer's tick counter.
+ */
+static volatile uint8_t shift_down;     /* 1 while either Shift key is held */
+static volatile uint8_t caps_lock_on;   /* flips on every Caps Lock press */
+static volatile uint8_t skip_next;      /* 1 after an 0xE0 prefix byte */
+
+static int is_letter(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/* Runs once for every byte the keyboard sends (a press or a release). */
+static void keyboard_handler(struct registers *r)
+{
+    (void)r; /* we only need the scancode, not the CPU snapshot */
+
+    /*
+     * Read the scancode. Reading port 0x60 does two jobs: it gives us the
+     * number, AND it tells the keyboard controller "got it, you may send
+     * the next one". If we skipped this read, the keyboard would go quiet.
+     */
+    uint8_t scancode = inb(KBD_DATA_PORT);
+
+    /*
+     * Extended keys (arrows, Right Ctrl, Delete, ...) send 0xE0 first and
+     * then a second byte. We do not use them yet, so we throw away both
+     * bytes: the 0xE0 now, and the byte after it on the next interrupt.
+     */
+    if (scancode == SC_EXTENDED) {
+        skip_next = 1;
+        return;
+    }
+    if (skip_next) {
+        skip_next = 0;
+        return;
+    }
+
+    /* Split the byte: top bit = released or pressed, other 7 bits = which key. */
+    int released = (scancode & SC_RELEASE) != 0;
+    uint8_t key = scancode & (uint8_t)~SC_RELEASE;
+
+    /* Shift: held means "down on press, up on release". */
+    if (key == SC_LSHIFT || key == SC_RSHIFT) {
+        shift_down = !released;
+        return;
+    }
+
+    /* Caps Lock: it is a switch, so it flips on each PRESS. The release
+     * does nothing, or it would flip twice per tap and cancel itself. */
+    if (key == SC_CAPSLOCK) {
+        if (!released)
+            caps_lock_on = !caps_lock_on;
+        return;
+    }
+
+    /* For every other key we only care about the moment it goes DOWN. */
+    if (released)
+        return;
+
+    /* Keys beyond our table have no character (F-keys, keypad, ...). */
+    if (key >= sizeof(scancode_normal))
+        return;
+
+    /*
+     * Translate. Shift picks the shifted table for every key. Caps Lock is
+     * different: it only flips LETTERS (a digit stays a digit). So for a
+     * letter we use the shifted table when exactly one of Shift and Caps
+     * Lock is on. With both on they cancel out and we get lowercase.
+     */
+    char c = scancode_normal[key];
+    int use_shifted = shift_down;
+    if (is_letter(c))
+        use_shifted = shift_down ^ caps_lock_on;
+    if (use_shifted)
+        c = scancode_shifted[key];
+
+    if (c == 0)
+        return; /* a key with no character, such as Ctrl or Alt */
+
+    /* Echo it: kprintf sends it to the screen and to the serial log. */
+    kprintf("%c", c);
+}
+
+void keyboard_init(void)
+{
+    /* Sign up for IRQ 1, then let that wire through the PIC. */
+    irq_install_handler(1, keyboard_handler);
+    pic_unmask(1);
+}
