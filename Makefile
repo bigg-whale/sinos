@@ -7,7 +7,7 @@
 #   make DIVZERO_TEST=1 run   same, but the kernel divides by zero on purpose
 #   make PAGEFAULT_TEST=1 run   same, but the kernel touches an unmapped address (page fault)
 #   make check    print every tool's version
-#   make clean    delete everything that was built
+#   make clean    delete everything that was built (including the packed RAM disk)
 
 export PATH := $(HOME)/opt/cross/bin:$(PATH)
 
@@ -52,11 +52,20 @@ endif
 
 KERNEL := $(BUILD)/sinos.bin
 
+# The RAM disk ("initrd"): every file under initrd/ packed into one tar
+# archive. GRUB loads it into memory next to the kernel (see grub.cfg:
+# "module"). --format=ustar picks the simple classic tar layout that
+# fs/ramfs.c can read. Owner and time fields are pinned so the archive
+# does not change from run to run.
+INITRD       := $(BUILD)/initrd.tar
+INITRD_FILES := $(shell find initrd -type f 2>/dev/null)
+
 SRCS := boot/boot.asm \
         kernel/kernel.c kernel/panic.c kernel/gdt.c \
         kernel/idt.c kernel/isr.asm kernel/pic.c kernel/timer.c \
         drivers/vga.c drivers/serial.c drivers/keyboard.c \
         lib/string.c lib/printf.c \
+        fs/vfs.c fs/ramfs.c \
         mm/pmm.c mm/paging.c mm/heap.c \
         proc/task.c proc/switch.asm proc/usermode.asm proc/syscall.c \
         user/programs.c
@@ -87,10 +96,17 @@ $(KERNEL): $(OBJS) linker.ld
 	grub-file --is-x86-multiboot $@ && echo "Multiboot header OK."
 
 # Copy the kernel next to grub.cfg and pack the folder into a bootable .iso.
-$(ISO): $(KERNEL) iso/boot/grub/grub.cfg
+$(ISO): $(KERNEL) $(INITRD) iso/boot/grub/grub.cfg
 	cp $(KERNEL) iso/boot/sinos.bin
+	cp $(INITRD) iso/boot/initrd.tar
 	grub-mkrescue -o $@ iso 2>/dev/null
 	@echo "Built $@"
+
+# Pack initrd/ into a ustar tar archive.
+$(INITRD): $(INITRD_FILES)
+	@mkdir -p $(dir $@)
+	tar --format=ustar --numeric-owner --owner=0 --group=0 --mtime='2026-01-01' \
+	    -C initrd -cf $@ readme.txt hello.txt docs
 
 run: $(ISO)
 	$(QEMU) $(QEMU_FLAGS)
@@ -112,4 +128,4 @@ check:
 clean:
 	rm -rf build build-panic build-divzero build-pagefault \
 	       sinos.iso sinos-panic.iso sinos-divzero.iso sinos-pagefault.iso \
-	       iso/boot/sinos.bin
+	       iso/boot/sinos.bin iso/boot/initrd.tar

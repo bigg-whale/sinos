@@ -30,4 +30,8 @@ void pmm_free_frame(uint32_t addr);
 uint32_t pmm_free_frames(void);    /* how many frames are free right now */
 uint32_t pmm_total_frames(void);   /* how many frames the machine has */
 
+/* Is the frame holding this address free (could be handed out)? 1 = yes.
+ * Used by self-tests to prove a frame is protected. */
+int pmm_frame_is_free(uint32_t addr);
+
 #endif

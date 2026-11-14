@@ -82,8 +82,8 @@
 
 /* How much memory we identity-map: 16 MiB = 4 page tables, because each
  * table covers 1024 pages x 4 KiB = 4 MiB. */
-#define IDENTITY_TABLES 4
-#define IDENTITY_BYTES  (IDENTITY_TABLES * 4u * 1024u * 1024u)
+#define IDENTITY_BYTES  PAGING_IDENTITY_BYTES
+#define IDENTITY_TABLES (IDENTITY_BYTES / (4u * 1024u * 1024u))
 
 /*
  * The directory and the first tables are ordinary static arrays in the

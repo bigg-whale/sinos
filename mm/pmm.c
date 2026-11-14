@@ -30,7 +30,8 @@
  *   2. Read GRUB's memory map and mark the frames of "available" regions
  *      as free.
  *   3. Mark some of those used again, because they are in use right now:
- *      everything below 1 MiB, our own kernel, and GRUB's report.
+ *      everything below 1 MiB, our own kernel, GRUB's report, and the
+ *      modules GRUB loaded (the RAM disk).
  */
 
 #include <stdint.h>
@@ -172,6 +173,34 @@ void pmm_init(struct multiboot_info *mbi)
     mark_range_used((uint32_t)mbi, (uint32_t)mbi + sizeof(*mbi));
     mark_range_used(mbi->mmap_addr, mbi->mmap_addr + mbi->mmap_length);
 
+    /*
+     * Milestone 7: GRUB's modules (the RAM disk, "initrd"). GRUB copied
+     * them into RAM that the memory map calls FREE. If we do not take
+     * those frames out of the pool, pmm_alloc_frame() will one day hand
+     * them out, and the next page table, stack or heap page would
+     * silently overwrite the files. Nothing would crash at that moment:
+     * the files would just turn into garbage later. So we protect:
+     *   - the list of module entries,
+     *   - each module's own bytes,
+     *   - each module's name text.
+     * (The list lives in the mbi area GRUB filled in; we never trust the
+     * numbers blindly: no module, or a huge count, is simply ignored.)
+     */
+    if ((mbi->flags & MULTIBOOT_FLAG_MODS) && mbi->mods_count > 0 &&
+        mbi->mods_count <= 16) {
+        struct multiboot_module *mods =
+            (struct multiboot_module *)mbi->mods_addr;
+
+        mark_range_used(mbi->mods_addr,
+                        mbi->mods_addr + mbi->mods_count * (uint32_t)sizeof(*mods));
+        for (uint32_t i = 0; i < mbi->mods_count; i++) {
+            if (mods[i].mod_end > mods[i].mod_start)
+                mark_range_used(mods[i].mod_start, mods[i].mod_end);
+            if (mods[i].string)
+                mark_range_used(mods[i].string, mods[i].string + 64);
+        }
+    }
+
     kprintf("Physical memory: %u frames free of %u (%u MiB free)\n",
             free_frames, total_frames,
             free_frames * FRAME_SIZE / ONE_MIB);
@@ -225,4 +254,12 @@ uint32_t pmm_free_frames(void)
 uint32_t pmm_total_frames(void)
 {
     return total_frames;
+}
+
+int pmm_frame_is_free(uint32_t addr)
+{
+    uint32_t frame = addr / FRAME_SIZE;
+    if (frame >= MAX_FRAMES)
+        return 0;
+    return !frame_is_used(frame);
 }

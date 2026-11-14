@@ -70,3 +70,60 @@ int memcmp(const void *a, const void *b, size_t n)
             return x[i] - y[i];
     return 0;
 }
+
+/* Like strcmp, but looks at no more than n characters. */
+int strncmp(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (a[i] != b[i] || a[i] == 0)
+            return (unsigned char)a[i] - (unsigned char)b[i];
+    }
+    return 0;
+}
+
+/* Copy at most n characters. If src is shorter than n, the rest of dest
+ * is filled with 0 bytes. WARNING (same as the real one): if src has n or
+ * more characters, dest is NOT ended with a 0 byte. */
+char *strncpy(char *dest, const char *src, size_t n)
+{
+    size_t i = 0;
+    for (; i < n && src[i]; i++)
+        dest[i] = src[i];
+    for (; i < n; i++)
+        dest[i] = 0;
+    return dest;
+}
+
+/* Length of s, but never looks past max characters. Safe for text that
+ * might not be properly ended (like names read from a file). */
+size_t strnlen(const char *s, size_t max)
+{
+    size_t n = 0;
+    while (n < max && s[n])
+        n++;
+    return n;
+}
+
+/* First place where character c appears in s, or 0 if it does not.
+ * Searching for 0 finds the end of the string, like the real one. */
+char *strchr(const char *s, int c)
+{
+    for (;; s++) {
+        if (*s == (char)c)
+            return (char *)s;
+        if (*s == 0)
+            return 0;
+    }
+}
+
+/* Like strchr, but the LAST place. */
+char *strrchr(const char *s, int c)
+{
+    const char *last = 0;
+    for (;; s++) {
+        if (*s == (char)c)
+            last = s;
+        if (*s == 0)
+            return (char *)last;
+    }
+}

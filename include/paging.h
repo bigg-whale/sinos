@@ -16,6 +16,10 @@
 #define PAGE_WRITE   0x2   /* writing is allowed (otherwise read-only) */
 #define PAGE_USER    0x4   /* programs (not just the kernel) may use it */
 
+/* How much memory is identity-mapped (virtual = physical) right after
+ * paging_init(). Anything above this is NOT reachable until you map it. */
+#define PAGING_IDENTITY_BYTES (16u * 1024u * 1024u)
+
 /* Build the tables, identity-map the first 16 MiB, switch paging on, and
  * install the page fault handler. */
 void paging_init(void);

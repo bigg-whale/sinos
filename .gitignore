@@ -8,3 +8,5 @@ build-pagefault/
 *.elf
 *.iso
 iso/boot/*.bin
+*.tar
+iso/boot/initrd.tar

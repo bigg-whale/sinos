@@ -1,0 +1,2 @@
+about.txt: this file sits inside the docs folder.
+Its full path is /docs/about.txt.
