@@ -343,7 +343,7 @@ The plan fits all nine milestones into Nov 13–24 at 2 to 3 hours a day, leavin
 
 &#91;embedded content: SinOS plan · 9 milestones, Nov 13–26\]
 
-These dates are a plan, not a promise. Java exams come first, so nothing is planned after Dec 1. the mentor may also leave Pro before then, so the hardest milestones (3 to 6) are packed into the first week. If we slip past the buffer, Milestone 6 is cut first.
+These dates are a plan, not a promise. Java exams come first, so nothing is planned after Dec 1. The hardest milestones (3 to 6) are packed into the first week. If we slip past the buffer, Milestone 6 is cut first.
 
 ## 8. How we work
 
