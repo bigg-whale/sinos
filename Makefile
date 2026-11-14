@@ -20,7 +20,10 @@ QEMU := qemu-system-i386
 # -MMD -MP: note which .h files each .c uses, so editing a header rebuilds it
 CFLAGS  := -std=gnu11 -ffreestanding -O2 -Wall -Wextra -Iinclude -MMD -MP
 # -nostdlib: don't link any C library; -lgcc: small helper routines gcc needs
-LDFLAGS := -T linker.ld -ffreestanding -O2 -nostdlib
+# --no-warn-rwx-segments: the ".user" area holds the ring-3 programs' code
+# and data together, so it is readable, writable and runnable at once. The
+# linker warns about that; for our small test programs it is on purpose.
+LDFLAGS := -T linker.ld -ffreestanding -O2 -nostdlib -Wl,--no-warn-rwx-segments
 
 BUILD  := build
 ISO    := sinos.iso
@@ -55,7 +58,8 @@ SRCS := boot/boot.asm \
         drivers/vga.c drivers/serial.c drivers/keyboard.c \
         lib/string.c lib/printf.c \
         mm/pmm.c mm/paging.c mm/heap.c \
-        proc/task.c proc/switch.asm
+        proc/task.c proc/switch.asm proc/usermode.asm proc/syscall.c \
+        user/programs.c
 OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(SRCS)))
 
 # -serial stdio: whatever SinOS sends to its serial port appears here

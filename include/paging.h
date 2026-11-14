@@ -31,4 +31,12 @@ void paging_unmap(uint32_t virt);
 /* Which physical address does virt lead to? 0 if it is not mapped. */
 uint32_t paging_get_phys(uint32_t virt);
 
+/* Open the already-mapped pages from start up to end to ring-3 programs
+ * (adds PAGE_USER). Used for the area that holds the user programs. */
+void paging_make_user(uint32_t start, uint32_t end);
+
+/* May a ring-3 program use every byte from addr to addr + len? 1 = yes.
+ * System calls use this to check pointers that programs hand in. */
+int paging_user_ok(uint32_t addr, uint32_t len);
+
 #endif

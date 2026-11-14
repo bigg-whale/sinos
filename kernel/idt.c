@@ -14,6 +14,8 @@
 #include "gdt.h"
 #include "pic.h"
 #include "kprintf.h"
+#include "task.h"
+#include "syscall.h"
 
 /*
  * One line of the table: 8 bytes, in the layout the CPU expects. Like the
@@ -38,6 +40,9 @@ static struct idt_pointer idt_ptr;
 
 /* The addresses of the 48 stubs in isr.asm (32 exceptions + 16 IRQs). */
 extern const uint32_t isr_stub_table[48];
+
+/* The system call stub in isr.asm. */
+extern void isr128(void);
 
 /*
  * One slot per IRQ line. A slot holds the driver function to call, or 0
@@ -91,7 +96,7 @@ static const char *const exception_names[32] = {
 };
 
 /* Fill in one line: "interrupt n -> run the code at this address". */
-static void idt_set_entry(int n, uint32_t handler)
+static void idt_set_entry(int n, uint32_t handler, uint8_t type_attr)
 {
     idt[n].offset_low  = handler & 0xFFFF;
     idt[n].offset_high = (handler >> 16) & 0xFFFF;
@@ -99,8 +104,14 @@ static void idt_set_entry(int n, uint32_t handler)
     idt[n].zero        = 0;
     /* 0x8E = 1000 1110 = present, ring 0, "32-bit interrupt gate".
      * "Interrupt gate" means: switch other interrupts off while this
-     * handler runs, so handlers do not pile up on each other. */
-    idt[n].type_attr   = 0x8E;
+     * handler runs, so handlers do not pile up on each other.
+     *
+     * 0xEE = 1110 1110 = the same, but "ring 3 may trigger it with the
+     * int instruction". Only the system call line uses that. For every
+     * other line, a ring-3 "int N" is refused by the CPU (general
+     * protection fault), so a program cannot fake a timer tick or a
+     * page fault. */
+    idt[n].type_attr   = type_attr;
 }
 
 void idt_init(void)
@@ -109,7 +120,10 @@ void idt_init(void)
      * Lines 48-255 stay empty (all zeros, which the CPU reads as "not
      * present"). */
     for (int i = 0; i < 48; i++)
-        idt_set_entry(i, isr_stub_table[i]);
+        idt_set_entry(i, isr_stub_table[i], 0x8E);
+
+    /* Line 128 (0x80): the system call door, open to ring 3. */
+    idt_set_entry(SYSCALL_VECTOR, (uint32_t)isr128, 0xEE);
 
     idt_ptr.limit = sizeof(idt) - 1;
     idt_ptr.base  = (uint32_t)&idt;
@@ -169,13 +183,39 @@ static void irq_dispatch(struct registers *r)
  *          fault handler), call it. Otherwise it is fatal: say what
  *          happened and stop.
  *   32-47  hardware interrupts: hand over to irq_dispatch().
- *   48+    should never happen, since those IDT lines are empty.
+ *   128    a system call from a ring-3 program: see proc/syscall.c.
+ *   other  should never happen, since those IDT lines are empty.
  */
 void isr_handler(struct registers *r)
 {
     if (r->int_no >= 32 && r->int_no < 48) {
         irq_dispatch(r);
         return;
+    }
+
+    if (r->int_no == SYSCALL_VECTOR) {
+        syscall_dispatch(r);
+        return;
+    }
+
+    /*
+     * A CPU exception while a RING-3 program was running. The program did
+     * something wrong or forbidden. That is the program's problem, not
+     * the kernel's: end that one task and carry on. (The same exception
+     * in ring 0 is a kernel bug, and still panics below.)
+     */
+    if (r->int_no < 32 && from_user(r)) {
+        struct task *t = task_current();
+        kprintf("\n[Task %u '%s' killed: CPU exception %u: %s, at address %x",
+                t->id, t->name, r->int_no, exception_names[r->int_no], r->eip);
+        if (r->int_no == 14) {
+            uint32_t touched;
+            __asm__ volatile ("mov %%cr2, %0" : "=r"(touched));
+            kprintf(", it tried to %s address %x",
+                    (r->err_code & 2) ? "write to" : "read", touched);
+        }
+        kprintf("]\n");
+        task_exit();        /* never returns: the scheduler moves on */
     }
 
     if (r->int_no < 32 && exception_handlers[r->int_no]) {

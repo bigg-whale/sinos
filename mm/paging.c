@@ -212,9 +212,15 @@ void paging_map(uint32_t virt, uint32_t phys, uint32_t flags)
                   "identity-mapped area.", table_phys);
 
         memset((void *)table_phys, 0, 4096);
-        page_directory[dir_index] = table_phys | PAGE_PRESENT | PAGE_WRITE
-                                    | (flags & PAGE_USER);
+        page_directory[dir_index] = table_phys | PAGE_PRESENT | PAGE_WRITE;
     }
+
+    /* The CPU checks the "user" switch at BOTH levels: a ring-3 program
+     * may use a page only if the directory entry AND the table entry say
+     * so. So a user page needs the switch on in the directory too. The
+     * other pages of that table stay kernel-only through their own
+     * entries. */
+    page_directory[dir_index] |= flags & PAGE_USER;
 
     /* The directory entry holds the table's address in its top 20 bits;
      * mask off the flags to get it back. */
@@ -253,4 +259,50 @@ uint32_t paging_get_phys(uint32_t virt)
     /* Frame address from the entry, plus the offset from the virtual
      * address: exactly what the CPU does in hardware. */
     return (entry & 0xFFFFF000u) | (virt & 0xFFFu);
+}
+
+void paging_make_user(uint32_t start, uint32_t end)
+{
+    for (uint32_t virt = start & 0xFFFFF000u; virt < end; virt += 4096) {
+        uint32_t dir_index   = virt >> 22;
+        uint32_t table_index = (virt >> 12) & 0x3FF;
+
+        if (!(page_directory[dir_index] & PAGE_PRESENT))
+            panic("paging_make_user: %x is not mapped.", virt);
+
+        uint32_t *table = (uint32_t *)(page_directory[dir_index] & 0xFFFFF000u);
+        if (!(table[table_index] & PAGE_PRESENT))
+            panic("paging_make_user: %x is not mapped.", virt);
+
+        page_directory[dir_index] |= PAGE_USER;
+        table[table_index]        |= PAGE_USER;
+        flush_page(virt);
+    }
+}
+
+int paging_user_ok(uint32_t addr, uint32_t len)
+{
+    if (len == 0)
+        return 1;
+
+    uint32_t last = addr + len - 1;
+    if (last < addr)
+        return 0;       /* the range wraps round the top of memory */
+
+    /* Check every page the range touches, the same way the CPU would
+     * check it for a ring-3 program: "user" switch on at both levels. */
+    for (uint32_t page = addr >> 12; page <= (last >> 12); page++) {
+        uint32_t dir_entry = page_directory[page >> 10];
+        if ((dir_entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER))
+            return 0;
+
+        uint32_t *table = (uint32_t *)(dir_entry & 0xFFFFF000u);
+        uint32_t entry = table[page & 0x3FF];
+        if ((entry & (PAGE_PRESENT | PAGE_USER)) != (PAGE_PRESENT | PAGE_USER))
+            return 0;
+
+        if (page == 0xFFFFF)
+            break;      /* the very last page: page++ would wrap to 0 */
+    }
+    return 1;
 }

@@ -31,8 +31,36 @@ struct gdt_pointer {
     uint32_t base;        /* address of the table */
 } __attribute__((packed));
 
-static struct gdt_entry   gdt[3];
+/*
+ * The TSS ("task state segment"). An old CPU feature with 26 fields; we
+ * use exactly two of them:
+ *
+ *   ss0, esp0: "when an interrupt arrives while a ring-3 program is
+ *              running, switch to THIS stack before doing anything."
+ *
+ * Why: the CPU must save eip, cs, eflags somewhere when an interrupt
+ * fires. It cannot trust the program's own stack (the program could point
+ * esp anywhere, even into kernel memory). So it switches to a stack the
+ * kernel chose. Every task has its own kernel stack, so the scheduler
+ * updates esp0 on every task switch (see schedule() in task.c).
+ */
+struct tss {
+    uint32_t prev_tss;
+    uint32_t esp0;        /* kernel stack pointer to load on ring 3 -> 0 */
+    uint32_t ss0;         /* kernel stack segment to load (0x10) */
+    uint32_t unused[22];  /* esp1 ... gs, ldt: features we do not use */
+    uint16_t trap;
+    uint16_t iomap_base;  /* where the I/O permission map is (we have none) */
+} __attribute__((packed));
+
+static struct gdt_entry   gdt[6];
 static struct gdt_pointer gdt_ptr;
+static struct tss         tss;
+
+void tss_set_kernel_stack(uint32_t esp0)
+{
+    tss.esp0 = esp0;
+}
 
 /* Fill in one line of the table. */
 static void gdt_set_entry(int i, uint32_t base, uint32_t limit,
@@ -64,6 +92,27 @@ void gdt_init(void)
     gdt_set_entry(1, 0, 0xFFFFF, 0x9A, 0xC0);   /* 0x08: kernel code */
     gdt_set_entry(2, 0, 0xFFFFF, 0x92, 0xC0);   /* 0x10: kernel data */
 
+    /*
+     * Entries 3 and 4: the same two segments again, but for ring 3.
+     *   0xFA = 1111 1010 = present, RING 3, code, readable
+     *   0xF2 = 1111 0010 = present, RING 3, data, writable
+     * Only the two "ring" switches differ from 0x9A / 0x92 (00 -> 11).
+     * A program is in ring 3 exactly when its CS register names entry 3.
+     */
+    gdt_set_entry(3, 0, 0xFFFFF, 0xFA, 0xC0);   /* 0x18: user code */
+    gdt_set_entry(4, 0, 0xFFFFF, 0xF2, 0xC0);   /* 0x20: user data */
+
+    /*
+     * Entry 5 describes where the TSS lives (not a memory area for code
+     * or data). 0x89 = present, ring 0, "32-bit TSS". Size in bytes.
+     * iomap_base = size of the TSS means "there is no I/O permission
+     * map", so ring 3 may not use any I/O port.
+     */
+    tss.ss0        = GDT_KERNEL_DATA;
+    tss.esp0       = 0;                 /* set by the scheduler */
+    tss.iomap_base = sizeof(tss);
+    gdt_set_entry(5, (uint32_t)&tss, sizeof(tss) - 1, 0x89, 0x00);  /* 0x28 */
+
     gdt_ptr.limit = sizeof(gdt) - 1;
     gdt_ptr.base  = (uint32_t)&gdt;
 
@@ -88,5 +137,8 @@ void gdt_init(void)
         "mov %%ax, %%fs\n"
         "mov %%ax, %%gs\n"
         "mov %%ax, %%ss\n"
+        /* 4. ltr: "CPU, your TSS is GDT entry 5 (selector 0x28)." */
+        "mov $0x28, %%ax\n"
+        "ltr %%ax\n"
         : : "m"(gdt_ptr) : "eax", "memory");
 }

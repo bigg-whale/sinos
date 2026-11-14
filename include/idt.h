@@ -25,7 +25,18 @@ struct registers {
     uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax; /* pushed by "pusha" */
     uint32_t int_no, err_code;                       /* pushed by the stub */
     uint32_t eip, cs, eflags;                        /* pushed by the CPU */
+    uint32_t user_esp, user_ss;   /* pushed by the CPU ONLY when the
+                                     interrupt came from ring 3 (it switched
+                                     stacks). Garbage otherwise: check
+                                     from_user(r) first. */
 };
+
+/* Did this interrupt cut into a ring-3 program? The low two bits of the
+ * saved CS are the ring the code was running in. */
+static inline int from_user(const struct registers *r)
+{
+    return (r->cs & 3) == 3;
+}
 
 /* Fill in the IDT and tell the CPU to use it. */
 void idt_init(void);

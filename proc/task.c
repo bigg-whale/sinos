@@ -19,12 +19,27 @@
 #include <stdint.h>
 #include "task.h"
 #include "heap.h"
+#include "pmm.h"
+#include "paging.h"
+#include "gdt.h"
 #include "io.h"
 #include "timer.h"
 #include "kprintf.h"
 
 /* In switch.asm. */
 void switch_context(uint32_t *old_esp, uint32_t new_esp);
+
+/* In usermode.asm: jump down into ring 3. Never returns. */
+void enter_user_mode(uint32_t entry, uint32_t user_esp) __attribute__((noreturn));
+
+/*
+ * Where user stacks live in virtual memory. Task N gets the page at
+ * USER_STACK_BASE + N * 2 pages. The page after it is left unmapped on
+ * purpose (a "guard"): a stack that grows too far hits a page fault
+ * instead of silently eating the next task's stack.
+ */
+#define USER_STACK_BASE 0xB0000000u
+#define USER_STACK_STEP 0x2000u
 
 static struct task *current;    /* 0 until task_init() has run */
 static uint32_t next_id;
@@ -58,6 +73,16 @@ static void schedule(void)
     next->switches++;
     current = next;
 
+    /*
+     * Tell the CPU which kernel stack belongs to the task we are about to
+     * run: "if an interrupt or system call arrives while it is in ring 3,
+     * start at the TOP of this stack." The top is right, because while a
+     * task runs in ring 3 its kernel stack is empty. Task 0 has no stack
+     * of ours and never runs in ring 3, so it is skipped.
+     */
+    if (next->stack)
+        tss_set_kernel_stack((uint32_t)next->stack + TASK_STACK_SIZE);
+
     /* We "fall asleep" inside this call. It returns much later, when some
      * other task switches back to prev. */
     switch_context(&prev->esp, next->esp);
@@ -73,6 +98,13 @@ static void task_trampoline(void)
      * off. A new task has no interrupted code to go back to (no iret), so
      * we switch them on by hand. Without this the timer would never fire
      * again and this task would run forever. */
+    if (current->user_entry) {
+        /* A ring-3 task: drop down into user mode. Interrupts come back
+         * on by themselves there (the eflags we hand to iret say so). */
+        enter_user_mode((uint32_t)current->user_entry,
+                        current->user_stack + 4096);
+    }
+
     __asm__ volatile ("sti");
 
     current->entry();
@@ -91,6 +123,8 @@ void task_init(void)
     t->esp       = 0;       /* filled in the first time it is paused */
     t->stack     = 0;       /* it already has a stack: the one from boot.asm */
     t->entry     = 0;
+    t->user_entry = 0;
+    t->user_stack = 0;
     t->wake_tick = 0;
     t->switches  = 1;
     t->next      = t;       /* a circle of one */
@@ -99,7 +133,10 @@ void task_init(void)
     current = t;            /* set last: this is what "tasking is on" means */
 }
 
-struct task *task_create(const char *name, void (*entry)(void))
+/* Shared by task_create and task_create_user. For a kernel task
+ * user_entry is 0. */
+static struct task *task_new(const char *name, void (*entry)(void),
+                             void (*user_entry)(void))
 {
     uint32_t flags = irq_save();        /* the heap and the list are shared */
 
@@ -129,8 +166,26 @@ struct task *task_create(const char *name, void (*entry)(void))
     t->esp       = (uint32_t)sp;
     t->stack     = stack;
     t->entry     = entry;
+    t->user_entry = user_entry;
+    t->user_stack = 0;
     t->wake_tick = 0;
     t->switches  = 0;
+
+    if (user_entry) {
+        /*
+         * The program's own stack: one fresh frame of RAM, mapped where
+         * ring 3 may read and write it. Wiped first, so the program
+         * cannot read whatever was in that frame before.
+         */
+        uint32_t frame = pmm_alloc_frame();
+        if (frame == 0)
+            panic("task_create_user: out of memory for task '%s'.", name);
+        t->user_stack = USER_STACK_BASE + t->id * USER_STACK_STEP;
+        paging_map(t->user_stack, frame, PAGE_WRITE | PAGE_USER);
+        uint32_t *page = (uint32_t *)t->user_stack;
+        for (int i = 0; i < 1024; i++)
+            page[i] = 0;
+    }
 
     /* Slot it into the circle, right after the current task. */
     t->next = current->next;
@@ -139,6 +194,16 @@ struct task *task_create(const char *name, void (*entry)(void))
 
     irq_restore(flags);
     return t;
+}
+
+struct task *task_create(const char *name, void (*entry)(void))
+{
+    return task_new(name, entry, 0);
+}
+
+struct task *task_create_user(const char *name, void (*entry)(void))
+{
+    return task_new(name, 0, entry);
 }
 
 void task_yield(void)
@@ -211,6 +276,12 @@ void task_reap(void)
     while (t != current) {
         if (t->state == TASK_DEAD) {
             prev->next = t->next;
+            if (t->user_stack) {
+                /* Give the user stack's frame back and remove its page. */
+                uint32_t frame = paging_get_phys(t->user_stack);
+                paging_unmap(t->user_stack);
+                pmm_free_frame(frame);
+            }
             kfree(t->stack);
             kfree(t);
             t = prev->next;
@@ -243,8 +314,9 @@ void task_list(void)
     kprintf("Tasks:\n");
     struct task *t = current;
     do {
-        kprintf("  id %u  %s  turns=%u  %s\n",
-                t->id, state_names[t->state], t->switches, t->name);
+        kprintf("  id %u  %s  %s  turns=%u  %s\n",
+                t->id, t->user_entry ? "ring 3" : "ring 0",
+                state_names[t->state], t->switches, t->name);
         t = t->next;
     } while (t != current);
     irq_restore(flags);

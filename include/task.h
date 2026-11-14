@@ -35,6 +35,11 @@ struct task {
     void           (*entry)(void); /* the function this task runs */
     uint32_t         wake_tick;  /* if sleeping: the tick to wake up at */
     uint32_t         switches;   /* how many turns on the CPU it has had */
+    void           (*user_entry)(void); /* ring-3 tasks only: where the
+                                    program starts. 0 for kernel tasks. */
+    uint32_t         user_stack; /* ring-3 tasks only: virtual address of
+                                    the page that is the program's own
+                                    stack. 0 for kernel tasks. */
     struct task     *next;       /* next task in the circle */
 };
 
@@ -46,6 +51,14 @@ void task_init(void);
  * When entry() returns, the task ends by itself. */
 struct task *task_create(const char *name, void (*entry)(void));
 
+/*
+ * Make a new task that runs entry() in RING 3 (user mode). It gets two
+ * stacks: its own user stack (one page, used while the program runs) and
+ * a kernel stack (used only while the kernel works for it: interrupts
+ * and system calls). The program must end with the exit system call.
+ */
+struct task *task_create_user(const char *name, void (*entry)(void));
+
 /* Give up the rest of this turn (cooperative: "after you"). */
 void task_yield(void);
 
@@ -53,7 +66,7 @@ void task_yield(void);
 void task_sleep(uint32_t ms);
 
 /* End the current task. Never returns. */
-void task_exit(void);
+void task_exit(void) __attribute__((noreturn));
 
 /* Called by the timer on every tick: wake sleepers, then switch task. */
 void task_tick(void);

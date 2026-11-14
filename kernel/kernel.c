@@ -1,11 +1,12 @@
 /*
  * kernel.c: the C side of SinOS. kernel_main() starts everything in order.
  *
- * Milestone 5: multitasking. Three demo tasks (A, B and a counter) run
- * "at the same time", switched by the timer. See proc/task.c and
- * proc/switch.asm.
+ * Milestone 6: user mode and system calls. Five small programs run in
+ * ring 3, where the CPU stops them from touching hardware or kernel
+ * memory. They ask the kernel for things with "int 0x80". See
+ * proc/syscall.c, proc/usermode.asm and user/programs.c.
  *
- * (Milestone 3 gave us the GDT, the IDT, the PIC, the timer and the
+ * (Milestone 5 gave us tasks and the scheduler. Milestone 3 gave us the GDT, the IDT, the PIC, the timer and the
  * keyboard. Milestone 4 gave us the PMM, paging and the heap. They are
  * still started below, in the same order, with their self-tests.)
  */
@@ -25,40 +26,26 @@
 #include "keyboard.h"
 #include "task.h"
 
-/* ---- Milestone 5 demo tasks ------------------------------------------ */
+/* ---- Milestone 6 demo ------------------------------------------------- */
 
-/*
- * Spin for a number of timer ticks WITHOUT giving up the CPU. This is a
- * badly behaved task on purpose: it never says "after you". If the other
- * tasks still get to run, the timer must be taking the CPU away by force.
- * That is preemption.
- */
-static void busy_wait_ticks(uint32_t n)
-{
-    uint32_t start = timer_ticks();
-    while (timer_ticks() - start < n)
-        ;
-}
+/* The five ring-3 programs, in user/programs.c. */
+void user_hello(void);
+void user_cli(void);
+void user_poke(void);
+void user_trick(void);
+void user_spin(void);
 
-/* Print one letter 20 times, with a busy wait of 100 ms in between. */
-static void print_letter(char letter)
-{
-    for (int i = 0; i < 20; i++) {
-        busy_wait_ticks(10);
-        kprintf("%c", letter);
-    }
-}
+/* Set by linker.ld: the first and last address of the area that holds
+ * the ring-3 programs. */
+extern char user_start[], user_end[];
 
-static void task_letter_a(void) { print_letter('A'); }
-static void task_letter_b(void) { print_letter('B'); }
-
-/* A well behaved task: it sleeps between counts, so it uses no CPU at all
- * while it waits. */
+/* A kernel (ring 0) task, kept from Milestone 5, to show that ring-0 and
+ * ring-3 tasks share the CPU through the same scheduler. */
 static void task_counter(void)
 {
-    for (uint32_t n = 1; n <= 5; n++) {
+    for (uint32_t n = 1; n <= 3; n++) {
         task_sleep(500);
-        kprintf("[count %u]", n);
+        kprintf("[kernel counter %u]\n", n);
     }
 }
 
@@ -78,7 +65,7 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi)
     vga_set_colour(YELLOW, BLUE);
     kprintf("Hello from SinOS");
     vga_set_colour(LIGHT_GREY, BLACK);
-    kprintf(" - Milestone 5: multitasking\n\n");
+    kprintf(" - Milestone 6: user mode and system calls\n\n");
 
     if (magic != MULTIBOOT_BOOTLOADER_MAGIC)
         panic("Not started by a Multiboot loader (magic = %x).", magic);
@@ -223,19 +210,33 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi)
     kprintf("Keyboard ready.\n");
 
     /*
-     * Milestone 5: multitasking. task_init() turns the code running right
-     * now into task 0. Then we create three more tasks. They do not run
-     * yet: the first switch happens on the first timer tick after "sti".
+     * Multitasking (Milestone 5). task_init() turns the code running
+     * right now into task 0.
      */
     task_init();
-    task_create("letter A", task_letter_a);
-    task_create("letter B", task_letter_b);
-    task_create("counter", task_counter);
-    kprintf("Multitasking ready: %u tasks.\n", task_count());
+
+    /*
+     * Milestone 6. Open the pages that hold the ring-3 programs to ring
+     * 3. Every other page stays kernel-only. Then create the tasks: five
+     * in ring 3 and one ordinary kernel task. They start on the first
+     * timer tick after "sti".
+     */
+    paging_make_user((uint32_t)user_start, (uint32_t)user_end);
+    kprintf("User programs live at %x - %x (open to ring 3).\n",
+            (uint32_t)user_start, (uint32_t)user_end);
+
+    task_create("kernel counter", task_counter);
+    task_create_user("spin", user_spin);
+    task_create_user("trick", user_trick);
+    task_create_user("poke", user_poke);
+    task_create_user("cli", user_cli);
+    task_create_user("hello", user_hello);
+    kprintf("Multitasking ready: %u tasks. Free frames: %u.\n",
+            task_count(), pmm_free_frames());
     task_list();
 
+    kprintf("Switching interrupts on. The tasks start now.\n");
     __asm__ volatile ("sti");
-    kprintf("Interrupts switched on. The tasks start now.\n");
 
     /*
      * From now on kernel_main is task 0, the idle task. It must never
@@ -252,8 +253,9 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi)
 
         if (!demo_done && task_count() == 1) {
             demo_done = 1;
-            kprintf("\nAll three tasks finished. Heap in use: %u bytes.\n",
-                    heap_used_bytes());
+            kprintf("\nAll tasks finished. SinOS is still running.\n"
+                    "Heap in use: %u bytes. Free frames: %u.\n",
+                    heap_used_bytes(), pmm_free_frames());
             task_list();
             kprintf("Type something: ");
         }

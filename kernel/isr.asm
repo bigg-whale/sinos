@@ -110,6 +110,17 @@ IRQ 13, 45
 IRQ 14, 46
 IRQ 15, 47
 
+; ---- The system call stub ---------------------------------------------
+; Interrupt 0x80 (128) is not an error and not hardware: a ring-3 program
+; runs "int 0x80" ON PURPOSE to ask the kernel for something. Same shape
+; as the others, so the C side sees the program's registers (eax = which
+; system call, ebx/ecx/edx = its arguments).
+global isr128
+isr128:
+    push dword 0            ; fake error code
+    push dword 128          ; interrupt number
+    jmp isr_common
+
 ; ---- The shared part --------------------------------------------------
 ; Every stub jumps here. The order of the pushes below must match
 ; "struct registers" in include/idt.h exactly, in reverse.
