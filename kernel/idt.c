@@ -47,6 +47,13 @@ extern const uint32_t isr_stub_table[48];
 static irq_handler_t irq_handlers[16];
 
 /*
+ * One slot per CPU exception (0-31), same idea as irq_handlers above. An
+ * empty slot means "use the default": panic. A filled slot means a
+ * specific function wants to deal with that exception itself.
+ */
+static irq_handler_t exception_handlers[32];
+
+/*
  * Remembers which unhandled IRQ lines we have already reported, so the
  * log says it once instead of 18 times a second for the timer.
  */
@@ -117,6 +124,12 @@ void irq_install_handler(uint8_t irq, irq_handler_t handler)
         irq_handlers[irq] = handler;
 }
 
+void isr_install_handler(uint8_t n, irq_handler_t handler)
+{
+    if (n < 32)
+        exception_handlers[n] = handler;
+}
+
 /*
  * A hardware interrupt arrived (interrupt 32-47). Find the driver for it,
  * run it, then tell the PIC we are finished.
@@ -143,7 +156,9 @@ static void irq_dispatch(struct registers *r)
  * Called by isr_common in isr.asm for every interrupt. "r" points at the
  * snapshot of the CPU taken when the interrupt fired.
  *
- *   0-31   CPU exceptions: still always fatal. Say what happened and stop.
+ *   0-31   CPU exceptions: if a function signed up for it (like the page
+ *          fault handler), call it. Otherwise it is fatal: say what
+ *          happened and stop.
  *   32-47  hardware interrupts: hand over to irq_dispatch().
  *   48+    should never happen, since those IDT lines are empty.
  */
@@ -151,6 +166,11 @@ void isr_handler(struct registers *r)
 {
     if (r->int_no >= 32 && r->int_no < 48) {
         irq_dispatch(r);
+        return;
+    }
+
+    if (r->int_no < 32 && exception_handlers[r->int_no]) {
+        exception_handlers[r->int_no](r);
         return;
     }
 

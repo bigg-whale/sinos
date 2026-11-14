@@ -39,4 +39,11 @@ typedef void (*irq_handler_t)(struct registers *r);
 /* "When IRQ line irq (0-15) fires, call this function." */
 void irq_install_handler(uint8_t irq, irq_handler_t handler);
 
+/*
+ * "When CPU exception n (0-31) happens, call this function instead of the
+ * default panic." The page fault handler (exception 14) uses this.
+ * Exceptions nobody has claimed keep the default: print a panic screen.
+ */
+void isr_install_handler(uint8_t n, irq_handler_t handler);
+
 #endif

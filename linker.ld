@@ -10,6 +10,11 @@ SECTIONS
        conventional safe place, and where GRUB loads Multiboot kernels. */
     . = 1M;
 
+    /* A label for "where our kernel begins in memory". The memory manager
+       needs it to mark the kernel's own frames as taken, so nobody hands
+       out the memory our own code is sitting in. */
+    kernel_start = .;
+
     /* Code. The Multiboot header goes FIRST so GRUB finds it early. */
     .text BLOCK(4K) : ALIGN(4K)
     {
@@ -35,4 +40,8 @@ SECTIONS
         *(COMMON)
         *(.bss)
     }
+
+    /* The first address AFTER the whole kernel image (code, data, bss,
+       stack, and big arrays like the memory manager's bitmap). */
+    kernel_end = .;
 }

@@ -100,6 +100,8 @@ The fix was to hide both numbers with `volatile`. That tells the compiler "these
 
 ## My own words (check-question answers)
 
+Not answered yet. On Nov 14, 2026 I decided to build the rest of SinOS first and come back to learn and answer these later.
+
 1. **What's the difference between polling and interrupts?**
    _(Sin to answer)_
 2. **Why do we remap the PIC?**

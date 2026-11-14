@@ -5,6 +5,7 @@
 #   make log      boot with no window for 6 seconds, print only the serial log
 #   make PANIC_TEST=1 run   same, but the kernel deliberately panics at the end
 #   make DIVZERO_TEST=1 run   same, but the kernel divides by zero on purpose
+#   make PAGEFAULT_TEST=1 run   same, but the kernel touches an unmapped address (page fault)
 #   make check    print every tool's version
 #   make clean    delete everything that was built
 
@@ -39,13 +40,21 @@ BUILD  := build-divzero
 ISO    := sinos-divzero.iso
 endif
 
+# And for the page fault test (touches memory that is not mapped).
+ifdef PAGEFAULT_TEST
+CFLAGS += -DPAGEFAULT_TEST
+BUILD  := build-pagefault
+ISO    := sinos-pagefault.iso
+endif
+
 KERNEL := $(BUILD)/sinos.bin
 
 SRCS := boot/boot.asm \
         kernel/kernel.c kernel/panic.c kernel/gdt.c \
         kernel/idt.c kernel/isr.asm kernel/pic.c kernel/timer.c \
         drivers/vga.c drivers/serial.c drivers/keyboard.c \
-        lib/string.c lib/printf.c
+        lib/string.c lib/printf.c \
+        mm/pmm.c mm/paging.c mm/heap.c
 OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(SRCS)))
 
 # -serial stdio: whatever SinOS sends to its serial port appears here
@@ -96,5 +105,6 @@ check:
 	@echo "Toolchain OK."
 
 clean:
-	rm -rf build build-panic build-divzero \
-	       sinos.iso sinos-panic.iso sinos-divzero.iso iso/boot/sinos.bin
+	rm -rf build build-panic build-divzero build-pagefault \
+	       sinos.iso sinos-panic.iso sinos-divzero.iso sinos-pagefault.iso \
+	       iso/boot/sinos.bin

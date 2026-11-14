@@ -40,6 +40,18 @@ extern kernel_main
 
 _start:
     mov esp, stack_top      ; give C a stack to use
+
+    ; GRUB left two notes for us in registers, and we must not lose them:
+    ;   eax = the Multiboot magic number 0x2BADB002 ("a Multiboot-compliant
+    ;         boot loader started you", so we know the next note is real)
+    ;   ebx = the address of the Multiboot info structure (GRUB's report:
+    ;         how much memory there is, and a map of it)
+    ; C functions read their arguments from the stack. With the standard
+    ; 32-bit C rules the FIRST argument must be pushed LAST, so we push
+    ; the info pointer first, then the magic. kernel_main(magic, mbi) then
+    ; sees exactly those two values as its arguments.
+    push ebx
+    push eax
     call kernel_main        ; hand over to our C code
 
     ; kernel_main should never return, but if it does, stop safely:

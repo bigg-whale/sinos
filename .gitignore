@@ -2,6 +2,7 @@
 build/
 build-panic/
 build-divzero/
+build-pagefault/
 *.o
 *.bin
 *.elf
