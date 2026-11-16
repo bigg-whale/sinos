@@ -56,11 +56,11 @@ Drawing goes into a hidden **back buffer**, not the screen. Then `gfx_present()`
 - A hand test showed the game reads a saved high score (`best 7`).
 - A bug found by the screenshots and fixed: the first round started with the snake going **up** instead of right, because the direction was read before the new round set it.
 
+- **Played by hand (Nov 17, 2026)** in a QEMU window with a real keyboard: three rounds, scores 0, 3 and 4. So eating, growing and crashing work, and the new best (4) was **written** to `/disk/snake.hi` (checked from outside with `mtype`).
+
 **Not tested:**
-- Real gameplay: eating, growing, speeding up, crashing, pause, and restarting with Space.
-- **Writing** a new high score to disk. That only happens after you beat the old score, and the scripts can't aim the snake at the food.
-- Arrow keys and Esc on a real keyboard. The tests only type through the serial port, which has no arrow keys.
-- Playing by hand in a QEMU window. Try it with `make run` and type `game`.
+- Speeding up (needs 5+ points), pause, and restarting with Space were not checked one by one.
+- Which keys were used by hand is not recorded, so arrows vs WASD is not confirmed separately.
 - Real hardware (only QEMU).
 
 ## Check questions
