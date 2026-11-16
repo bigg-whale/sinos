@@ -11,6 +11,14 @@
 #ifndef SINOS_KEYBOARD_H
 #define SINOS_KEYBOARD_H
 
+/* Special codes. Esc gives 27. The four arrow keys give codes above 127,
+ * so they can never be mistaken for a typed letter. */
+#define KEY_ESC   27
+#define KEY_UP    0x80
+#define KEY_DOWN  0x81
+#define KEY_LEFT  0x82
+#define KEY_RIGHT 0x83
+
 /* Sign up for IRQ 1 and let that wire through the PIC. */
 void keyboard_init(void);
 

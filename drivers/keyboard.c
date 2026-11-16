@@ -57,11 +57,11 @@
  * Lookup table 1: what each key makes when Shift is NOT held.
  * The index is the scancode. Entry 30 (0x1E) is 'a' because the keyboard
  * says "key number 30" when the A key goes down. A 0 means "this key has
- * no character" (Ctrl, Alt, F-keys, Esc, and so on), so we ignore it.
+ * no character" (Ctrl, Alt, F-keys, and so on), so we ignore it.
  * Only the first 58 keys (0x00 to 0x39) matter to us.
  */
 static const char scancode_normal[58] = {
-    0,    0,   '1', '2', '3', '4', '5', '6',   /* 0x00 - 0x07 (0x01 is Esc) */
+    0,    27,  '1', '2', '3', '4', '5', '6',   /* 0x00 - 0x07 (0x01 is Esc = 27) */
     '7',  '8', '9', '0', '-', '=', '\b', '\t', /* 0x08 - 0x0F */
     'q',  'w', 'e', 'r', 't', 'y', 'u', 'i',   /* 0x10 - 0x17 */
     'o',  'p', '[', ']', '\n', 0,  'a', 's',   /* 0x18 - 0x1F (0x1D is Ctrl) */
@@ -73,7 +73,7 @@ static const char scancode_normal[58] = {
 
 /* Lookup table 2: the same keys when Shift IS held. */
 static const char scancode_shifted[58] = {
-    0,    0,   '!', '@', '#', '$', '%', '^',
+    0,    27,  '!', '@', '#', '$', '%', '^',
     '&',  '*', '(', ')', '_', '+', '\b', '\t',
     'Q',  'W', 'E', 'R', 'T', 'Y', 'U', 'I',
     'O',  'P', '{', '}', '\n', 0,  'A', 'S',
@@ -91,7 +91,7 @@ static const char scancode_shifted[58] = {
  */
 static volatile uint8_t shift_down;     /* 1 while either Shift key is held */
 static volatile uint8_t caps_lock_on;   /* flips on every Caps Lock press */
-static volatile uint8_t skip_next;      /* 1 after an 0xE0 prefix byte */
+static volatile uint8_t ext_next;       /* 1 after an 0xE0 prefix byte */
 
 /*
  * The mailbox: a ring buffer of 128 characters.
@@ -154,15 +154,23 @@ static void keyboard_handler(struct registers *r)
 
     /*
      * Extended keys (arrows, Right Ctrl, Delete, ...) send 0xE0 first and
-     * then a second byte. We do not use them yet, so we throw away both
-     * bytes: the 0xE0 now, and the byte after it on the next interrupt.
+     * then a second byte. We only use the four arrow keys. After the 0xE0
+     * we remember "the next byte is the extended one". When it comes, an
+     * arrow press becomes a special code (KEY_UP, ...). Every other
+     * extended byte is thrown away, and so is the release of an arrow
+     * (top bit set). That also drops the fake Shift bytes (0xE0 0x2A)
+     * some keyboards send, so they can never change Shift.
      */
     if (scancode == SC_EXTENDED) {
-        skip_next = 1;
+        ext_next = 1;
         return;
     }
-    if (skip_next) {
-        skip_next = 0;
+    if (ext_next) {
+        ext_next = 0;
+        if (scancode == 0x48)      kbd_push((char)KEY_UP);
+        else if (scancode == 0x50) kbd_push((char)KEY_DOWN);
+        else if (scancode == 0x4B) kbd_push((char)KEY_LEFT);
+        else if (scancode == 0x4D) kbd_push((char)KEY_RIGHT);
         return;
     }
 

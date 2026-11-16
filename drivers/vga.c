@@ -20,6 +20,14 @@
 #define VGA_HEIGHT 25
 #define VGA_MEMORY ((volatile uint16_t *)0xB8000)
 
+/* Where the driver writes. Normally the real screen. While the card is in
+ * pixel graphics mode (see gfx.c) the text screen does not exist, so the
+ * driver writes into a hidden copy instead, and copies it back afterwards.
+ * Like writing on a notepad while the whiteboard is being used for a
+ * drawing, then copying the notes back onto the board. */
+static volatile uint16_t *screen = VGA_MEMORY;
+static uint16_t hidden_copy[80 * 25];
+
 /* The graphics card's control ports. To change one of its settings we
  * first write the setting's number to the INDEX port, then the new value
  * to the DATA port. Like dialling an extension, then talking. */
@@ -44,6 +52,8 @@ static uint16_t cell(char c, uint8_t col)
  * position is one number (row * 80 + column), sent as two bytes. */
 static void move_cursor(void)
 {
+    if (screen != VGA_MEMORY)        /* in graphics mode: there is no cursor */
+        return;
     uint16_t pos = (uint16_t)(row * VGA_WIDTH + column);
     outb(VGA_INDEX, REG_CURSOR_HIGH);
     outb(VGA_DATA, (uint8_t)(pos >> 8));
@@ -66,10 +76,10 @@ static void enable_cursor(void)
 static void scroll(void)
 {
     for (size_t i = 0; i < (VGA_HEIGHT - 1) * VGA_WIDTH; i++)
-        VGA_MEMORY[i] = VGA_MEMORY[i + VGA_WIDTH];
+        screen[i] = screen[i + VGA_WIDTH];
 
     for (size_t x = 0; x < VGA_WIDTH; x++)
-        VGA_MEMORY[(VGA_HEIGHT - 1) * VGA_WIDTH + x] = cell(' ', current_colour);
+        screen[(VGA_HEIGHT - 1) * VGA_WIDTH + x] = cell(' ', current_colour);
 
     row = VGA_HEIGHT - 1;
 }
@@ -82,7 +92,7 @@ void vga_set_colour(enum vga_colour text, enum vga_colour background)
 void vga_clear(void)
 {
     for (size_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++)
-        VGA_MEMORY[i] = cell(' ', current_colour);
+        screen[i] = cell(' ', current_colour);
     row = 0;
     column = 0;
     move_cursor();
@@ -113,9 +123,9 @@ void vga_putc(char c)
         } else {
             return;                  /* top-left corner: nowhere to go back to */
         }
-        VGA_MEMORY[row * VGA_WIDTH + column] = cell(' ', current_colour);
+        screen[row * VGA_WIDTH + column] = cell(' ', current_colour);
     } else {                         /* a normal character: draw it, step right */
-        VGA_MEMORY[row * VGA_WIDTH + column] = cell(c, current_colour);
+        screen[row * VGA_WIDTH + column] = cell(c, current_colour);
         column++;
     }
 
@@ -150,5 +160,25 @@ void vga_write_at(size_t at_row, size_t at_col, const char *s,
     if (at_row >= VGA_HEIGHT)
         return;
     for (; *s && at_col < VGA_WIDTH; s++, at_col++)
-        VGA_MEMORY[at_row * VGA_WIDTH + at_col] = cell(*s, colour);
+        screen[at_row * VGA_WIDTH + at_col] = cell(*s, colour);
+}
+
+/* Graphics mode is about to start: copy the screen into the hidden copy
+ * and write there from now on. */
+void vga_suspend(void)
+{
+    for (size_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++)
+        hidden_copy[i] = VGA_MEMORY[i];
+    screen = hidden_copy;
+}
+
+/* Text mode is back: copy the hidden copy onto the real screen, write
+ * there again, and switch the cursor back on. */
+void vga_resume(void)
+{
+    for (size_t i = 0; i < VGA_WIDTH * VGA_HEIGHT; i++)
+        VGA_MEMORY[i] = hidden_copy[i];
+    screen = VGA_MEMORY;
+    enable_cursor();
+    move_cursor();
 }

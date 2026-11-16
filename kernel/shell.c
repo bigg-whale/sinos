@@ -26,6 +26,7 @@
 #include "heap.h"
 #include "timer.h"
 #include "elf.h"
+#include "game.h"
 
 #define LINE_MAX  128   /* longest line we accept (counting the ending 0) */
 #define MAX_WORDS (LINE_MAX / 2)  /* a 127-char line can never hold more words */
@@ -40,6 +41,11 @@ static int poll_char(void)
     if (c < 0)
         c = serial_getchar();
     return c;
+}
+
+int shell_poll_char(void)
+{
+    return poll_char();
 }
 
 /*
@@ -70,7 +76,7 @@ static void read_line(char *buf)
             }
             continue;
         }
-        if (c < 32)                  /* other control chars: ignore */
+        if (c < 32 || c >= 0x80)     /* control chars and arrow codes: ignore */
             continue;
         if (len >= LINE_MAX - 1)     /* line is full: ignore extra chars */
             continue;
@@ -121,6 +127,7 @@ static void cmd_help(void)
     kprintf("  mem          show memory use\n");
     kprintf("  uptime       show how long SinOS has been running\n");
     kprintf("  run <name>   start the program /bin/<name> and wait for it\n");
+    kprintf("  game         play Sin Snake (arrows/WASD, P pause, Q quit)\n");
 }
 
 static void cmd_echo(int argc, char *argv[])
@@ -319,6 +326,7 @@ void shell_main(void)
         else if (strcmp(cmd, "append") == 0) cmd_write(argc, argv, 1);
         else if (strcmp(cmd, "rm") == 0)     cmd_rm(argc, argv);
         else if (strcmp(cmd, "ps") == 0)     task_list();
+        else if (strcmp(cmd, "game") == 0)   game_main();
         else if (strcmp(cmd, "mem") == 0)    cmd_mem();
         else if (strcmp(cmd, "uptime") == 0) cmd_uptime();
         else if (strcmp(cmd, "run") == 0)    cmd_run(argc, argv);

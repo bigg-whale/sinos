@@ -13,4 +13,8 @@
  * task_create("shell", shell_main). It never returns. */
 void shell_main(void);
 
+/* One typed character from the keyboard or the serial port, or -1 if
+ * nothing is waiting. Never waits. The game uses it too. */
+int shell_poll_char(void);
+
 #endif
