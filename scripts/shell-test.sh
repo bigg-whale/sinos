@@ -36,10 +36,10 @@ BOOT+=(-drive "file=build/sinos-data.img,format=raw,if=ide,index=1,media=disk")
                "cat /disk/docs" "write /disk/nodir/a.txt x" "ls /disk/docs" \
                "echo 1 2 3 4 5 6 7 8  9 10 11" "cat /bin/hello" \
                "write /disk/long.txt a b c d e f g  h i j" "cat /disk/long.txt" \
-               "rm /disk/long.txt" "ps"; do
+               "rm /disk/long.txt" "game" "q" "ps"; do
         printf '%s\r' "$cmd"
         sleep 1
     done
     sleep 1
-} | timeout 75 qemu-system-i386 "${BOOT[@]}" -serial stdio -display none
+} | timeout 80 qemu-system-i386 "${BOOT[@]}" -serial stdio -display none
 exit 0

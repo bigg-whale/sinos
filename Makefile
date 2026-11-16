@@ -16,6 +16,8 @@
 #   make DISK_TEST=1 run   same, but the kernel self-tests the data disk (FAT16)
 #   make data-reset  rebuild build/sinos-data.img (the 2nd disk) from scratch
 #   make data-fsck   check the data disk with fsck.fat
+#   make shots    boot (GRUB path), start the game, save screenshots to build/shots
+#   make shots-own  same, on our own bootloader's disk image
 #   make check    print every tool's version
 #   make clean    delete everything that was built (including the packed RAM disk)
 
@@ -98,7 +100,7 @@ INITRD_STAGE := $(BUILD)/initrd-root
 SRCS := boot/boot.asm \
         kernel/kernel.c kernel/panic.c kernel/gdt.c kernel/shell.c \
         kernel/idt.c kernel/isr.asm kernel/pic.c kernel/timer.c \
-        drivers/vga.c drivers/serial.c drivers/keyboard.c \
+        drivers/vga.c drivers/serial.c drivers/keyboard.c drivers/gfx.c kernel/game.c \
         lib/string.c lib/printf.c \
         kernel/lock.c \
         drivers/ata.c fs/fat16.c fs/fat16_test.c \
@@ -260,6 +262,13 @@ log-own: $(DISK) $(DATA_IMG)
 # Same automatic shell test, but on the disk image.
 owntest: $(DISK) $(DATA_IMG)
 	bash scripts/shell-test.sh $(DISK)
+
+# Screenshots of the graphics, to check by eye. See scripts/gfx-shot.sh.
+shots: $(ISO) $(DATA_IMG)
+	bash scripts/gfx-shot.sh $(ISO)
+
+shots-own: $(DISK) $(DATA_IMG)
+	bash scripts/gfx-shot.sh $(DISK)
 
 -include $(OBJS:.o=.d) $(wildcard $(BUILD)/programs/*.d)
 

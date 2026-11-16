@@ -30,4 +30,9 @@ void vga_write(const char *s);                         /* print a string */
 void vga_write_at(size_t row, size_t col, const char *s,
                   enum vga_colour text, enum vga_colour background);
 
+/* Used by gfx.c around pixel graphics mode: suspend copies the text
+ * screen away and sends all output to that copy; resume puts it back. */
+void vga_suspend(void);
+void vga_resume(void);
+
 #endif

@@ -332,10 +332,10 @@ Nine milestones, each building on the last: you can't have multitasking without 
 
 ### Stretch goals (only if time is left)
 
-- Write our own bootloader instead of GRUB.
-- A real disk driver (ATA) and the FAT file system, so files survive reboots.
-- Pixel graphics mode, then a tiny game running *inside* SinOS.
-- Move to 64-bit.
+- ~~Write our own bootloader instead of GRUB.~~ **Done** (Nov 16, 2026; `notes/stretch-bootloader.md`).
+- ~~A real disk driver (ATA) and the FAT file system, so files survive reboots.~~ **Done** (Nov 16, 2026; `notes/stretch-disk-and-fat.md`).
+- ~~Pixel graphics mode, then a tiny game running *inside* SinOS.~~ **Done** (Nov 16, 2026; `notes/stretch-graphics-and-game.md`).
+- Move to 64-bit. **Not planned.** SinOS is finished for now (decided by Sin, Nov 16, 2026).
 
 ## 7. Two-week timeline
 
