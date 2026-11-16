@@ -20,6 +20,7 @@ packages() {
     apt-get install -y \
         build-essential nasm qemu-system-x86 grub-pc-bin grub-common xorriso \
         gdb git make wget gnupg \
+        dosfstools mtools \
         bison flex libgmp3-dev libmpc-dev libmpfr-dev libisl-dev texinfo
 }
 
@@ -29,6 +30,17 @@ fetch() { # fetch <url>  -- download the file and its signature, then verify it
     [ -f "$file" ] || wget -q --show-progress "$url"
     [ -f "$file.sig" ] || wget -q "$url.sig"
     gpgv --keyring ./gnu-keyring.gpg "$file.sig" "$file"
+}
+
+# mkfs.fat, fsck.fat and mtools WITHOUT root: download the two Ubuntu
+# packages and unpack them into ~/opt/fattools (the Makefile looks there
+# too). This is how they were set up on Nov 16, 2026, because sudo needed
+# a password. "packages" above installs the same tools the normal way.
+fattools() {
+    mkdir -p "$HOME/opt/fattools/debs"
+    cd "$HOME/opt/fattools/debs"
+    apt-get download dosfstools mtools
+    for d in *.deb; do dpkg -x "$d" "$HOME/opt/fattools"; done
 }
 
 cross() {
@@ -70,6 +82,7 @@ cross() {
 
 case "${1:-}" in
     packages) packages ;;
+    fattools) fattools ;;
     cross)    cross ;;
-    *) echo "usage: $0 packages|cross" >&2; exit 2 ;;
+    *) echo "usage: $0 packages|fattools|cross" >&2; exit 2 ;;
 esac

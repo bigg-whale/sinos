@@ -113,6 +113,9 @@ static void cmd_help(void)
     kprintf("  echo <text>  print the text\n");
     kprintf("  ls [path]    list a folder (default /)\n");
     kprintf("  cat <path>   show the contents of a file\n");
+    kprintf("  write <file> <text>   create or replace a file (under /disk)\n");
+    kprintf("  append <file> <text>  add text to the end of a file (under /disk)\n");
+    kprintf("  rm <file>    delete a file (under /disk)\n");
     kprintf("  ps           list the tasks\n");
     kprintf("  mem          show memory use\n");
     kprintf("  uptime       show how long SinOS has been running\n");
@@ -174,6 +177,58 @@ static void cmd_cat(int argc, char *argv[])
         kprintf("%s", chunk);
     }
     vfs_close(fd);
+}
+
+/*
+ * write and append share this code. The text is the remaining words joined
+ * by single spaces, with a newline at the end ("write a.txt hi  you" saves
+ * "hi you\n"). The words were cut out of a line of at most LINE_MAX
+ * characters, so the buffer below always has room; the checks are there
+ * anyway so it can never overflow. (The shell keeps at most MAX_WORDS
+ * words per line, so the text is at most MAX_WORDS - 2 words long.)
+ */
+static void cmd_write(int argc, char *argv[], int append)
+{
+    const char *name = append ? "append" : "write";
+    if (argc < 3) {
+        kprintf("usage: %s <file> <text...>\n", name);
+        return;
+    }
+
+    char text[LINE_MAX + 2];
+    uint32_t len = 0;
+    for (int i = 2; i < argc; i++) {
+        uint32_t wl = (uint32_t)strlen(argv[i]);
+        if (len + wl + 2 > sizeof text) {      /* word + space/newline + room */
+            kprintf("%s: text is too long\n", name);
+            return;
+        }
+        if (i > 2)
+            text[len++] = ' ';
+        memcpy(text + len, argv[i], wl);
+        len += wl;
+    }
+    text[len++] = '\n';
+
+    int r = vfs_write_file(argv[1], text, len, append);
+    if (r < 0)
+        kprintf("%s: %s: %s\n", name, argv[1], vfs_strerror(r));
+    else
+        kprintf("%s %d bytes %s %s\n", append ? "appended" : "wrote", r,
+                "to", argv[1]);
+}
+
+static void cmd_rm(int argc, char *argv[])
+{
+    if (argc < 2) {
+        kprintf("usage: rm <file>\n");
+        return;
+    }
+    int r = vfs_remove(argv[1]);
+    if (r < 0)
+        kprintf("rm: %s: %s\n", argv[1], vfs_strerror(r));
+    else
+        kprintf("removed %s\n", argv[1]);
 }
 
 static void cmd_mem(void)
@@ -251,6 +306,9 @@ void shell_main(void)
         else if (strcmp(cmd, "echo") == 0)   cmd_echo(argc, argv);
         else if (strcmp(cmd, "ls") == 0)     cmd_ls(argc, argv);
         else if (strcmp(cmd, "cat") == 0)    cmd_cat(argc, argv);
+        else if (strcmp(cmd, "write") == 0)  cmd_write(argc, argv, 0);
+        else if (strcmp(cmd, "append") == 0) cmd_write(argc, argv, 1);
+        else if (strcmp(cmd, "rm") == 0)     cmd_rm(argc, argv);
         else if (strcmp(cmd, "ps") == 0)     task_list();
         else if (strcmp(cmd, "mem") == 0)    cmd_mem();
         else if (strcmp(cmd, "uptime") == 0) cmd_uptime();
