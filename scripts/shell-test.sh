@@ -8,8 +8,15 @@
 #
 # The first sleep waits for GRUB (3 s) and the boot demos to finish, so
 # the shell is ready to read.
+#
+# The argument is either a .iso (booted as a CD, the default) or a .img
+# (a raw disk image from our own bootloader, booted as a hard disk).
 
-ISO="${1:-sinos.iso}"
+IMG="${1:-sinos.iso}"
+case "$IMG" in
+    *.img) BOOT=(-drive "format=raw,file=$IMG") ;;
+    *)     BOOT=(-cdrom "$IMG") ;;
+esac
 
 {
     sleep 9
@@ -21,5 +28,5 @@ ISO="${1:-sinos.iso}"
         sleep 1
     done
     sleep 1
-} | timeout 30 qemu-system-i386 -cdrom "$ISO" -serial stdio -display none
+} | timeout 30 qemu-system-i386 "${BOOT[@]}" -serial stdio -display none
 exit 0

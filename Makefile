@@ -8,6 +8,11 @@
 #   make PAGEFAULT_TEST=1 run   same, but the kernel touches an unmapped address (page fault)
 #   make shelltest   boot, type commands into the shell over the serial
 #                    port, and print the log (an automatic test)
+#   make disk     build build/sinos-disk.img (a raw hard-disk image that boots
+#                 with our own two-stage bootloader, no GRUB)
+#   make run-own  build the disk image, then boot it in QEMU
+#   make log-own  boot the disk image with no window for 6 seconds, print the serial log
+#   make owntest  like shelltest, but on the disk image
 #   make check    print every tool's version
 #   make clean    delete everything that was built (including the packed RAM disk)
 
@@ -87,7 +92,23 @@ QEMU_FLAGS := -cdrom $(ISO) -serial stdio
 
 TOOLS := $(CC) $(AS) $(QEMU) grub-mkrescue grub-file xorriso gdb git
 
-.PHONY: all run log shelltest check clean
+# Our own bootloader (no GRUB). The disk image is laid out in 512-byte sectors:
+#   sector 0                  stage 1 (the boot sector)
+#   next STAGE2_SECTORS       stage 2
+#   then                      the kernel, then the RAM disk (initrd)
+STAGE2_SECTORS := 16
+STAGE1 := $(BUILD)/boot/stage1.bin
+STAGE2 := $(BUILD)/boot/stage2.bin
+DISK   := $(BUILD)/sinos-disk.img
+QEMU_DISK_FLAGS := -drive format=raw,file=$(DISK) -serial stdio
+
+# Shell snippet that works out where things go on the disk, from the real
+# file sizes. Sizes are rounded UP to whole sectors. Used by two recipes.
+DISK_LAYOUT = ksize=$$(stat -c %s $(KERNEL)); isize=$$(stat -c %s $(INITRD)); \
+	ksec=$$(( (ksize + 511) / 512 )); isec=$$(( (isize + 511) / 512 )); \
+	klba=$$(( 1 + $(STAGE2_SECTORS) )); ilba=$$(( klba + ksec ))
+
+.PHONY: all run log shelltest check clean disk run-own log-own owntest
 
 all: $(ISO)
 
@@ -143,6 +164,46 @@ log: $(ISO)
 # port, and print the whole serial log. See scripts/shell-test.sh.
 shelltest: $(ISO)
 	bash scripts/shell-test.sh $(ISO)
+
+# Stage 1 (boot sector) and stage 2: flat binaries, no linker needed.
+$(STAGE1): boot/stage1.asm
+	@mkdir -p $(dir $@)
+	$(AS) -f bin -DSTAGE2_SECTORS=$(STAGE2_SECTORS) $< -o $@
+
+# Stage 2 is told where the kernel and RAM disk sit on the disk.
+$(STAGE2): boot/stage2.asm $(KERNEL) $(INITRD)
+	@mkdir -p $(dir $@)
+	$(DISK_LAYOUT); \
+	$(AS) -f bin -DSTAGE2_SECTORS=$(STAGE2_SECTORS) \
+	    -DKERNEL_LBA=$$klba -DKERNEL_SECTORS=$$ksec \
+	    -DINITRD_LBA=$$ilba -DINITRD_SECTORS=$$isec -DINITRD_BYTES=$$isize \
+	    $< -o $@
+
+# Glue the pieces into one raw disk image, then pad it to whole MiB.
+$(DISK): $(STAGE1) $(STAGE2) $(KERNEL) $(INITRD)
+	@s1=$$(stat -c %s $(STAGE1)); s2=$$(stat -c %s $(STAGE2)); \
+	[ "$$s1" -eq 512 ] || { echo "ERROR: $(STAGE1) is $$s1 bytes, must be exactly 512"; exit 1; }; \
+	[ "$$s2" -eq $$(( $(STAGE2_SECTORS) * 512 )) ] || { echo "ERROR: $(STAGE2) is $$s2 bytes, must be exactly $$(( $(STAGE2_SECTORS) * 512 ))"; exit 1; }
+	$(DISK_LAYOUT); \
+	cat $(STAGE1) $(STAGE2) > $@; \
+	dd if=$(KERNEL) of=$@ bs=512 seek=$$klba conv=notrunc status=none; \
+	dd if=$(INITRD) of=$@ bs=512 seek=$$ilba conv=notrunc status=none; \
+	size=$$(stat -c %s $@); \
+	truncate -s $$(( (size + 1048575) / 1048576 * 1048576 )) $@
+	@echo "Built $@"
+
+disk: $(DISK)
+
+run-own: $(DISK)
+	$(QEMU) $(QEMU_DISK_FLAGS)
+
+# No window: boot our own bootloader for a few seconds, print the serial log.
+log-own: $(DISK)
+	-timeout 6 $(QEMU) $(QEMU_DISK_FLAGS) -display none
+
+# Same automatic shell test, but on the disk image.
+owntest: $(DISK)
+	bash scripts/shell-test.sh $(DISK)
 
 -include $(OBJS:.o=.d) $(wildcard $(BUILD)/programs/*.d)
 
