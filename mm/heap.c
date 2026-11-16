@@ -137,6 +137,11 @@ void heap_init(void)
 
 void *kmalloc(uint32_t size)
 {
+    /* A request this big can never be met. Refuse it here: rounding it up
+     * below would wrap round past zero and hand out a TINY block instead. */
+    if (size > 0x7FFFFFFFu)
+        return 0;
+
     /* Round up to a multiple of 8 (and never hand out 0 bytes). */
     size = (size + 7) & ~7u;
     if (size == 0)

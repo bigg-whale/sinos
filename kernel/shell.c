@@ -28,7 +28,7 @@
 #include "elf.h"
 
 #define LINE_MAX  128   /* longest line we accept (counting the ending 0) */
-#define MAX_WORDS 8     /* most words we split a line into */
+#define MAX_WORDS (LINE_MAX / 2)  /* a 127-char line can never hold more words */
 #define NAME_MAX  32    /* longest program name for "run" */
 
 /* ---------- reading a line ---------- */
@@ -83,8 +83,9 @@ static void read_line(char *buf)
 /*
  * Cut the line into words, in place: every run of spaces becomes a 0 byte,
  * and argv[] points at the start of each word. "echo hi  you" turns into
- * "echo\0hi\0\0you" with three pointers. Returns how many words (max 8;
- * anything after the 8th is ignored).
+ * "echo\0hi\0\0you" with three pointers. Returns how many words. MAX_WORDS
+ * is big enough for the wordiest line that fits in LINE_MAX ("a a a ..."),
+ * so no word is ever lost or glued to its neighbour.
  */
 static int split_words(char *line, char *argv[])
 {
@@ -169,14 +170,24 @@ static void cmd_cat(int argc, char *argv[])
         return;
     }
 
-    /* Read in small chunks. Print each as a string, so make room for a 0. */
-    char chunk[65];
+    /* Read in small chunks and print byte by byte. A file need not be
+     * text (try "cat /bin/hello"): a 0 byte must not cut the output short,
+     * and control bytes must not move the cursor about, so anything that
+     * is not a printable character, a newline or a tab is shown as '.'. */
+    char chunk[64];
     int n;
-    while ((n = vfs_read(fd, chunk, 64)) > 0) {
-        chunk[n] = 0;
-        kprintf("%s", chunk);
+    while ((n = vfs_read(fd, chunk, sizeof chunk)) > 0) {
+        for (int i = 0; i < n; i++) {
+            unsigned char c = (unsigned char)chunk[i];
+            if ((c >= 32 && c < 127) || c == '\n' || c == '\t')
+                kprintf("%c", c);
+            else if (c != '\r')
+                kprintf(".");
+        }
     }
     vfs_close(fd);
+    if (n < 0)
+        kprintf("cat: %s: %s\n", argv[1], vfs_strerror(n));
 }
 
 /*
@@ -184,9 +195,7 @@ static void cmd_cat(int argc, char *argv[])
  * by single spaces, with a newline at the end ("write a.txt hi  you" saves
  * "hi you\n"). The words were cut out of a line of at most LINE_MAX
  * characters, so the buffer below always has room; the checks are there
- * anyway so it can never overflow. (The shell keeps at most MAX_WORDS
- * words per line, so the text is at most MAX_WORDS - 2 words long.)
- */
+ * anyway so it can never overflow. */
 static void cmd_write(int argc, char *argv[], int append)
 {
     const char *name = append ? "append" : "write";

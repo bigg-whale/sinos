@@ -265,9 +265,14 @@ void task_yield(void)
 void task_sleep(uint32_t ms)
 {
     uint32_t hz = timer_hz();
-    uint32_t wait = (ms * hz + 999) / 1000;     /* ms -> ticks, rounded up */
+    /* ms -> ticks, rounded up. Whole seconds and the leftover are done
+     * apart, because "ms * hz" would overflow for a sleep of 12 hours or
+     * more (a program may ask for any number) and wake it far too early. */
+    uint32_t wait = (ms / 1000) * hz + ((ms % 1000) * hz + 999) / 1000;
     if (wait == 0)
         wait = 1;
+    if (wait > 0x7FFFFFFFu)     /* task_tick compares as a signed number */
+        wait = 0x7FFFFFFFu;
 
     uint32_t flags = irq_save();
     if (current->id == 0)
