@@ -4,10 +4,12 @@
  * Real-world picture: the library's front desk. You say "I would like the
  * book called /docs/about.txt". You do not care which shelf it sits on,
  * or whether the library keeps it in the basement or in the main hall.
- * The desk (the VFS) knows how to fetch it. Today the only storage is a
- * RAM disk (see ramfs.h). Later it could be a real disk, and every caller
- * would keep working unchanged, because callers only ever talk to the
- * desk.
+ * The desk (the VFS) knows how to fetch it. There are two storage rooms:
+ *   - the RAM disk (see ramfs.h), mounted at "/". Read-only, gone at reboot.
+ *   - the real hard disk (see fat16.h), mounted at "/disk". You can read AND
+ *     write it, and what you write is still there after a reboot.
+ * Callers only ever talk to the desk, so they do not care which room a
+ * path lives in: "/disk/docs/note.txt" simply goes to the disk room.
  *
  * Words:
  *   PATH  = the address of a file, always starting with "/", with "/"
@@ -31,6 +33,12 @@
 #define VFS_MAX_PATH 128   /* longest path, counting the ending 0 byte */
 #define VFS_MAX_FDS  16    /* how many files may be open at once */
 
+/* Error numbers of the write functions. A path on the disk can also give
+ * back any FAT16_ERR_* number (see fat16.h) unchanged. All are negative.
+ * vfs_strerror() turns any of them into words. */
+#define VFS_ERR_READONLY -100   /* the path is on the RAM disk: cannot be changed */
+#define VFS_ERR_BADPATH  -101   /* not a usable path at all */
+
 /* What stat() and readdir() tell you about one file or folder. */
 struct vfs_stat {
     uint32_t size;         /* bytes of content (0 for a folder) */
@@ -45,6 +53,11 @@ void vfs_init(void);
  * it cannot be used (or if something is already mounted). */
 int vfs_mount_ramfs(const void *base, uint32_t size);
 
+/* Mount the FAT16 disk (already mounted with fat16_mount) at "/disk". Call
+ * it only after fat16_mount succeeded. Afterwards "disk" shows up in a
+ * listing of "/". Returns 0. */
+int vfs_mount_fat16(void);
+
 /* Open a file for reading. Returns an fd (0 or more), or -1 if the path
  * is bad, the file does not exist, it is a folder, or too many files are
  * already open. */
@@ -52,7 +65,8 @@ int vfs_open(const char *path);
 
 /* Read up to len bytes from the fd's current position into buf, and move
  * the position forward by what was read. Returns the number of bytes
- * read, 0 at the end of the file, or -1 for a bad fd or bad buffer. */
+ * read, 0 at the end of the file, -1 for a bad fd or bad buffer, or (for a
+ * file on the disk) a negative FAT16_ERR_* number if the disk failed. */
 int vfs_read(int fd, void *buf, uint32_t len);
 
 /* Close the fd. Returns 0, or -1 if it was not open. */
@@ -69,5 +83,20 @@ int vfs_stat(const char *path, struct vfs_stat *st);
  * until it returns -1. */
 int vfs_readdir(const char *path, uint32_t index, char *name_out,
                 struct vfs_stat *st);
+
+/* Write data to a file under /disk. If the file does not exist it is
+ * created. append = 0: the old contents are replaced. append = 1: the data
+ * is added to the end. Returns the number of bytes written, or a negative
+ * error: VFS_ERR_READONLY (path is on the RAM disk), VFS_ERR_BADPATH, -1 if
+ * the disk is not mounted, or a FAT16_ERR_*. The disk lock is held for the
+ * whole job, so another task never sees a half-finished file. */
+int vfs_write_file(const char *path, const void *buf, uint32_t len, int append);
+
+/* Delete a file under /disk. Returns 0 or a negative error, as above. */
+int vfs_remove(const char *path);
+
+/* Short plain-words text for any error number from the functions above.
+ * Never returns NULL. */
+const char *vfs_strerror(int err);
 
 #endif

@@ -25,10 +25,19 @@ BOOT+=(-drive "file=build/sinos-data.img,format=raw,if=ide,index=1,media=disk")
     for cmd in "help" "ls /" "ls /bin" "mem" \
                "run hello" "run hello" "ps" \
                "run crash" "run notes.txt" "run nope" "run ../bin/hello" \
-               "echo bye   from   the shell" "uptime" "mem" "frobnicate"; do
+               "echo bye   from   the shell" "uptime" "mem" "frobnicate" \
+               "ls /" "ls /disk" "ls /disk/docs" "cat /disk/sin.txt" \
+               "cat /disk/hello.txt" "cat /disk/docs/note.txt" \
+               "write /disk/sin.txt hello from   sinos" "cat /disk/sin.txt" \
+               "append /disk/sin.txt second line" "cat /disk/sin.txt" \
+               "write /disk/tmp.txt bye" "ls /disk" "rm /disk/tmp.txt" \
+               "rm /disk/tmp.txt" "rm /disk/delme.txt" "ls /disk" \
+               "write /readme.txt nope" "write /disk/waytoolongname.txt x" \
+               "cat /disk/docs" "write /disk/nodir/a.txt x" "ls /disk/docs" \
+               "ps"; do
         printf '%s\r' "$cmd"
         sleep 1
     done
     sleep 1
-} | timeout 30 qemu-system-i386 "${BOOT[@]}" -serial stdio -display none
+} | timeout 60 qemu-system-i386 "${BOOT[@]}" -serial stdio -display none
 exit 0

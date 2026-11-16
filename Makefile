@@ -100,6 +100,7 @@ SRCS := boot/boot.asm \
         kernel/idt.c kernel/isr.asm kernel/pic.c kernel/timer.c \
         drivers/vga.c drivers/serial.c drivers/keyboard.c \
         lib/string.c lib/printf.c \
+        kernel/lock.c \
         drivers/ata.c fs/fat16.c fs/fat16_test.c \
         fs/vfs.c fs/ramfs.c \
         mm/pmm.c mm/paging.c mm/heap.c \
