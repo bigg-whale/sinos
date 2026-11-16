@@ -15,8 +15,10 @@
 IMG="${1:-sinos.iso}"
 case "$IMG" in
     *.img) BOOT=(-drive "format=raw,file=$IMG") ;;
-    *)     BOOT=(-cdrom "$IMG") ;;
+    *)     BOOT=(-cdrom "$IMG" -boot d) ;;   # -boot d: start from the CD, not the data disk
 esac
+# The data disk (FAT16) is always the second hard disk: primary slave.
+BOOT+=(-drive "file=build/sinos-data.img,format=raw,if=ide,index=1,media=disk")
 
 {
     sleep 9

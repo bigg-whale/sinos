@@ -30,6 +30,8 @@
 #include "vfs.h"
 #include "shell.h"
 #include "string.h"
+#include "ata.h"
+#include "fat16.h"
 
 /* ---- Milestone 7: the RAM disk and the file system --------------------- */
 
@@ -440,6 +442,18 @@ void kernel_main(uint32_t magic, struct multiboot_info *mbi)
     } else {
         kprintf("VFS: no RAM disk to mount, skipping the file system demo.\n");
     }
+
+    /*
+     * Stretch goal: a real disk. Look for ATA drives, then try to mount
+     * the data disk (drive 1 = the second hard disk) as FAT16. Done
+     * before "sti" too: the disk driver polls and must not be
+     * interrupted by another task. Nothing uses the disk yet except the
+     * self-test (make DISK_TEST=1); the VFS and shell come later.
+     */
+    ata_init();
+    if (fat16_mount(1) != 0)
+        kprintf("FAT16: no usable data disk on drive 1.\n");
+    fat16_selftest();
 
     kprintf("Switching interrupts on. The tasks start now.\n");
     __asm__ volatile ("sti");

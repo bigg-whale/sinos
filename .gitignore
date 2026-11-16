@@ -10,3 +10,4 @@ build-pagefault/
 iso/boot/*.bin
 *.tar
 iso/boot/initrd.tar
+build-disktest/

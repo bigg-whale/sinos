@@ -13,10 +13,16 @@
 #   make run-own  build the disk image, then boot it in QEMU
 #   make log-own  boot the disk image with no window for 6 seconds, print the serial log
 #   make owntest  like shelltest, but on the disk image
+#   make DISK_TEST=1 run   same, but the kernel self-tests the data disk (FAT16)
+#   make data-reset  rebuild build/sinos-data.img (the 2nd disk) from scratch
+#   make data-fsck   check the data disk with fsck.fat
 #   make check    print every tool's version
 #   make clean    delete everything that was built (including the packed RAM disk)
 
-export PATH := $(HOME)/opt/cross/bin:$(PATH)
+# ~/opt/fattools: mkfs.fat, fsck.fat and mtools unpacked without root (see
+# scripts/setup-toolchain.sh). Not needed once they are installed with apt.
+FATTOOLS := $(HOME)/opt/fattools
+export PATH := $(HOME)/opt/cross/bin:$(PATH):/sbin:/usr/sbin:$(FATTOOLS)/usr/bin:$(FATTOOLS)/usr/sbin:$(FATTOOLS)/sbin
 
 CC   := i686-elf-gcc
 AS   := nasm
@@ -57,7 +63,21 @@ BUILD  := build-pagefault
 ISO    := sinos-pagefault.iso
 endif
 
+# Disk driver / FAT16 self-test: the kernel tests the data disk on boot.
+ifdef DISK_TEST
+CFLAGS += -DDISK_TEST
+BUILD  := build-disktest
+ISO    := sinos-disktest.iso
+endif
+
 KERNEL := $(BUILD)/sinos.bin
+
+# The data disk: a 16 MiB FAT16 image (no partition table) attached as the
+# second hard disk (primary slave, IDE index 1). It lives in build/ whatever
+# the variant, is built only when missing, and is NOT rebuilt when the kernel
+# changes, so files the OS writes survive reboots. "make data-reset" wipes it.
+DATA_IMG := build/sinos-data.img
+DATA_DRIVE := -drive file=$(DATA_IMG),format=raw,if=ide,index=1,media=disk
 
 # The RAM disk ("initrd"): every file under initrd/ packed into one tar
 # archive. GRUB loads it into memory next to the kernel (see grub.cfg:
@@ -80,6 +100,7 @@ SRCS := boot/boot.asm \
         kernel/idt.c kernel/isr.asm kernel/pic.c kernel/timer.c \
         drivers/vga.c drivers/serial.c drivers/keyboard.c \
         lib/string.c lib/printf.c \
+        drivers/ata.c fs/fat16.c fs/fat16_test.c \
         fs/vfs.c fs/ramfs.c \
         mm/pmm.c mm/paging.c mm/heap.c \
         proc/task.c proc/switch.asm proc/usermode.asm proc/syscall.c \
@@ -88,7 +109,9 @@ SRCS := boot/boot.asm \
 OBJS := $(patsubst %,$(BUILD)/%.o,$(basename $(SRCS)))
 
 # -serial stdio: whatever SinOS sends to its serial port appears here
-QEMU_FLAGS := -cdrom $(ISO) -serial stdio
+# -boot d: start from the CD. Without it the BIOS tries hard disks first,
+# and the data disk looks bootable to it (its sector 0 ends in 55 AA).
+QEMU_FLAGS := -cdrom $(ISO) -boot d $(DATA_DRIVE) -serial stdio
 
 TOOLS := $(CC) $(AS) $(QEMU) grub-mkrescue grub-file xorriso gdb git
 
@@ -100,7 +123,7 @@ STAGE2_SECTORS := 16
 STAGE1 := $(BUILD)/boot/stage1.bin
 STAGE2 := $(BUILD)/boot/stage2.bin
 DISK   := $(BUILD)/sinos-disk.img
-QEMU_DISK_FLAGS := -drive format=raw,file=$(DISK) -serial stdio
+QEMU_DISK_FLAGS := -drive format=raw,file=$(DISK) $(DATA_DRIVE) -serial stdio
 
 # Shell snippet that works out where things go on the disk, from the real
 # file sizes. Sizes are rounded UP to whole sectors. Used by two recipes.
@@ -108,9 +131,41 @@ DISK_LAYOUT = ksize=$$(stat -c %s $(KERNEL)); isize=$$(stat -c %s $(INITRD)); \
 	ksec=$$(( (ksize + 511) / 512 )); isec=$$(( (isize + 511) / 512 )); \
 	klba=$$(( 1 + $(STAGE2_SECTORS) )); ilba=$$(( klba + ksec ))
 
-.PHONY: all run log shelltest check clean disk run-own log-own owntest
+.PHONY: all run log shelltest check clean disk run-own log-own owntest \
+        data-reset data-fsck
 
 all: $(ISO)
+
+# Build the data disk only if the file is missing (no prerequisites on
+# purpose). 16 MiB, FAT16 straight onto the whole image, 8.3 upper-case names.
+# BIG.TXT byte i = 'A' + (i % 26), 10000 bytes, no newline.
+$(DATA_IMG):
+	@mkdir -p $(dir $@)
+	rm -f $@
+	truncate -s 16M $@
+	mkfs.fat -F 16 -n SINDATA $@
+	@tmp=$$(mktemp -d); \
+	printf 'Hello from the SinOS data disk!\n' > $$tmp/HELLO.TXT; \
+	awk 'BEGIN { for (i = 0; i < 10000; i++) printf "%c", 65 + (i % 26) }' > $$tmp/BIG.TXT; \
+	printf 'delete me\n' > $$tmp/DELME.TXT; \
+	printf 'A note inside a folder.\n' > $$tmp/NOTE.TXT; \
+	mcopy -i $@ $$tmp/HELLO.TXT ::HELLO.TXT && \
+	mcopy -i $@ $$tmp/BIG.TXT ::BIG.TXT && \
+	mcopy -i $@ $$tmp/DELME.TXT ::DELME.TXT && \
+	mmd -i $@ ::DOCS && \
+	mcopy -i $@ $$tmp/NOTE.TXT ::DOCS/NOTE.TXT; \
+	rc=$$?; rm -rf $$tmp; \
+	[ $$rc -eq 0 ] || { rm -f $@; exit 1; }
+	@echo "Built $@"
+
+# Throw the data disk away and make a fresh one.
+data-reset:
+	rm -f $(DATA_IMG)
+	$(MAKE) $(DATA_IMG)
+
+# Check the data disk's FAT16 structures (read-only).
+data-fsck: $(DATA_IMG)
+	fsck.fat -n $(DATA_IMG)
 
 # Assemble .asm -> .o
 $(BUILD)/%.o: %.asm
@@ -152,17 +207,17 @@ $(INITRD): $(INITRD_FILES) $(PROG_ELFS)
 	tar --format=ustar --numeric-owner --owner=0 --group=0 --mtime='2026-01-01' \
 	    -C $(INITRD_STAGE) -cf $@ $$(cd $(INITRD_STAGE) && ls)
 
-run: $(ISO)
+run: $(ISO) $(DATA_IMG)
 	$(QEMU) $(QEMU_FLAGS)
 
 # No window: boot for a few seconds (GRUB waits 3 s first), then stop.
 # Useful for checking the serial log without watching the screen.
-log: $(ISO)
+log: $(ISO) $(DATA_IMG)
 	-timeout 9 $(QEMU) $(QEMU_FLAGS) -display none
 
 # Boot with no window, type commands into the shell through the serial
 # port, and print the whole serial log. See scripts/shell-test.sh.
-shelltest: $(ISO)
+shelltest: $(ISO) $(DATA_IMG)
 	bash scripts/shell-test.sh $(ISO)
 
 # Stage 1 (boot sector) and stage 2: flat binaries, no linker needed.
@@ -194,15 +249,15 @@ $(DISK): $(STAGE1) $(STAGE2) $(KERNEL) $(INITRD)
 
 disk: $(DISK)
 
-run-own: $(DISK)
+run-own: $(DISK) $(DATA_IMG)
 	$(QEMU) $(QEMU_DISK_FLAGS)
 
 # No window: boot our own bootloader for a few seconds, print the serial log.
-log-own: $(DISK)
+log-own: $(DISK) $(DATA_IMG)
 	-timeout 6 $(QEMU) $(QEMU_DISK_FLAGS) -display none
 
 # Same automatic shell test, but on the disk image.
-owntest: $(DISK)
+owntest: $(DISK) $(DATA_IMG)
 	bash scripts/shell-test.sh $(DISK)
 
 -include $(OBJS:.o=.d) $(wildcard $(BUILD)/programs/*.d)
@@ -215,6 +270,7 @@ check:
 	@echo "Toolchain OK."
 
 clean:
-	rm -rf build build-panic build-divzero build-pagefault \
+	rm -rf build build-panic build-divzero build-pagefault build-disktest \
 	       sinos.iso sinos-panic.iso sinos-divzero.iso sinos-pagefault.iso \
+	       sinos-disktest.iso \
 	       iso/boot/sinos.bin iso/boot/initrd.tar
