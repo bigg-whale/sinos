@@ -349,7 +349,7 @@ Tested (really run, in QEMU 10.2.1 without a window):
 
 NOT tested:
 
-- **Looking at the QEMU window** (`make run-own`) and typing on the keyboard there. So the stage 1 message `SinOS boot: stage 1` on the screen was **never seen**.
+- **The stage 1 message on the screen.** Sin ran `make run-own` with the QEMU window on Nov 16, 2026: SinOS reached the `sinos> ` prompt and keys typed in the window reached the shell. But the line `SinOS boot: stage 1` flashes by before the kernel clears the screen, so it was **never seen**.
 - **The A20 switch-on code.** QEMU's BIOS already has A20 on, so only the check ran, never the two ways of switching it on.
 - **Every error path:** disk read failure, no memory map, bad ELF, no room.
 - **A real PC**, or any emulator other than QEMU.
