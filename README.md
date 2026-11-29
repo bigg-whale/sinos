@@ -2,7 +2,7 @@
 
 A hobby 32-bit x86 operating system written from scratch in C and NASM assembly.
 
-### [▶ Play SinOS in your browser](https://bigg-whale.github.io/portfolio/sinos/)
+### [▶ Play SinOS in your browser](https://bigg-whale.github.io/sinos/)
 
 One click, nothing to install. Or [⬇ download sinos.iso](https://github.com/bigg-whale/sinos/releases/latest/download/sinos.iso) to run it in QEMU or VirtualBox.
 
@@ -92,6 +92,7 @@ Run `make check` to see if all the tools are installed. The top of the [`Makefil
 | `programs/` | Separate user programs packed into `/bin` |
 | `initrd/` | Files that appear on the RAM disk |
 | `notes/` | A plain-words write-up for each milestone |
+| `docs/` | The play-in-browser page (v86 PC emulator + SinOS disk images) |
 
 ## Learn how it works
 

@@ -11,3 +11,6 @@ iso/boot/*.bin
 *.tar
 iso/boot/initrd.tar
 build-disktest/
+
+# The browser play page needs its BIOS files (docs/v86/*.bin)
+!docs/v86/*.bin
